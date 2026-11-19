@@ -1,0 +1,9 @@
+## Interface: 40300
+## Title: |cffcc66ff<Addeline>|r Info de BG
+## Notes: Mapa probable de la BG y temporizador completo para entrar (/bgi). Creado por Addeline - Shaman Draenei Alianza - WhatsApp +57 320 941 5494
+## Author: Camilo Andres Serrano Sanchez (Addeline) - WhatsApp +57 320 941 5494
+## Version: 2.1
+## Dependencies: Addeline
+## SavedVariables: AddelineBGDB
+
+BGInfo.lua

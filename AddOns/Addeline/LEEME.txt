@@ -1,0 +1,30 @@
+ADDELINE PvP  v2.1
+by Addeline - Shaman Draenei Alianza - WhatsApp +57 320 941 5494
+Para WoW Colombia (cliente 4.3.4)
+
+INSTALACION
+  1. Cierra el WoW.
+  2. Copia TODAS las carpetas "Addeline" y "Addeline_..." dentro de
+     WOW COLOMBIA\Interface\AddOns\
+  3. Abre el WoW. En la pantalla de personajes > Accesorios veras:
+       <Addeline> PvP - Nucleo        (obligatorio, las demas lo necesitan)
+       <Addeline> Revive
+       <Addeline> ¿Quien me mato?
+       <Addeline> Registro de muertes
+       <Addeline> Marca Sanadores
+       <Addeline> Tiempos
+       <Addeline> Info de BG
+       <Addeline> Recount
+     Activa o desactiva cada una como quieras.
+
+QUE HACE CADA UNA
+  Revive ............... cuenta regresiva para revivir en el cementerio  (/brt)
+  ¿Quien me mato? ...... al morir te dice quien te mato y con que        (/qmm)
+  Registro de muertes .. panel con cada muerte: quien mato a quien       (/muertes)
+  Marca Sanadores ...... icono sobre los sanadores enemigos (tecla V)    (/sanadores)
+  Tiempos .............. segundos encima de tus poderes en recarga       (/tiempos)
+  Info de BG ........... mapa probable + temporizador para entrar        (/bgi)
+  Recount .............. dano / sanacion en espanol con colores de clase (/adelinerecount)
+
+/addeline muestra que partes estan activas.
+Escribe cualquiera de los comandos solo para ver todas sus opciones.

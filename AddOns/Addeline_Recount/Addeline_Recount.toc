@@ -1,0 +1,9 @@
+## Interface: 40300
+## Title: |cffcc66ff<Addeline>|r Recount
+## Notes: Medidor de dano y sanacion en espanol con colores de clase (/adelinerecount). Creado por Addeline - Shaman Draenei Alianza - WhatsApp +57 320 941 5494
+## Author: Camilo Andres Serrano Sanchez (Addeline) - WhatsApp +57 320 941 5494
+## Version: 2.1
+## Dependencies: Addeline
+## SavedVariables: AddelineMedidorDB
+
+Medidor.lua

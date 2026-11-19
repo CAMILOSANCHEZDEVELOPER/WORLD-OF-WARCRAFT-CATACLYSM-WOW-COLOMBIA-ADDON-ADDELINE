@@ -1,0 +1,14 @@
+# Nunca subir datos del juego o de la cuenta
+WTF/
+Cache/
+Logs/
+Screenshots/
+Errors/
+accounts.dat
+*.wtf
+*.bak
+*.zip
+*.mp4
+Thumbs.db
+desktop.ini
+.DS_Store

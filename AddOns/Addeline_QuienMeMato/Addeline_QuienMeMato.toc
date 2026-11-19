@@ -1,0 +1,9 @@
+## Interface: 40300
+## Title: |cffcc66ff<Addeline>|r ¿Quién me mató?
+## Notes: Al morir te dice quien te mato, con que hechizo y cuanto dano (/qmm). Creado por Addeline - Shaman Draenei Alianza - WhatsApp +57 320 941 5494
+## Author: Camilo Andres Serrano Sanchez (Addeline) - WhatsApp +57 320 941 5494
+## Version: 2.1
+## Dependencies: Addeline
+## SavedVariables: AddelineQMMDB
+
+QuienMeMato.lua
