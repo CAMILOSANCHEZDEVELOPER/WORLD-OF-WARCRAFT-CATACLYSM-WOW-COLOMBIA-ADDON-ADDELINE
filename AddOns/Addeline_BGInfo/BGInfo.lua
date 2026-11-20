@@ -1,20 +1,31 @@
 --[[
-  Addeline Info de BG  -  by Camilo Andres Serrano Sanchez (Addeline)
+  Addeline Info de BG  v2.3  -  by Camilo Andres Serrano Sanchez (Addeline)
 
-  Cuando sale el aviso de "entrar al campo de batalla":
-    * Dice a que mapa vas. Si te anotaste a una BG concreta, lo sabe al 100%.
-      Si es aleatoria, lo estima con la lista "Quien" (/who): mira en que
-      mapas de BG hay jugadores ahora mismo y cuales se estan llenando.
-    * Muestra un temporizador grande con TODO el tiempo que tienes para entrar.
+  Cuando sale el aviso de "entrar al campo de batalla" muestra a que mapa vas
+  y un temporizador con TODO el tiempo para entrar.
+
+  Como adivina el mapa (si te anotaste a una BG concreta, es 100%):
+    0. TU GRUPO: si un companero de tu grupo entra primero, se ve en que mapa
+       quedo (lista de banda, lista Quien o aviso de su addon) = 100% al instante.
+    1. JUGADORES ENTRANDO: despues de que sale tu BG sigue consultando la lista
+       "Quien" cada pocos segundos. El mapa que empieza a llenarse justo despues
+       del aviso (sobre todo si estaba vacio) es casi seguro el tuyo.
+    2. CUPOS DE TU FACCION: una partida en curso a la que le faltan jugadores
+       de tu faccion puede ser un "relleno". La faccion sale de la raza.
+    3. PARTIDA NUEVA: todos los mapas tienen una probabilidad base, para que
+       ningun mapa se quede por fuera del radar.
+    4. APRENDE: guarda a que mapa entraste de verdad; los mapas que salen mas
+       en el servidor pesan mas, y lleva la cuenta de cuantas veces acerto.
 ]]
 
 Addeline.RegisterModule("Addeline_BGInfo", "bginfo", "Info de BG",
-    "Al salir la BG: mapa probable (usando la lista Quien) y temporizador completo para entrar.", "/bgi",
+    "Al salir la BG: mapa probable (se actualiza en vivo) y temporizador completo para entrar.", "/bgi",
 function()
 
 AddelineBGDB = AddelineBGDB or {}
 local DB = AddelineBGDB
-local defaults = { sound = true, locked = true, point = nil, scan = true, minimized = false }
+local defaults = { sound = true, locked = true, point = nil, scan = true, minimized = false,
+                   whoGap = 4, history = {}, stats = { total = 0, hits = 0 } }
 for k, v in pairs(defaults) do if DB[k] == nil then DB[k] = v end end
 
 local Print = function(m) DEFAULT_CHAT_FRAME:AddMessage("|cffcc66ffAddeline BG|r: " .. m) end
@@ -24,11 +35,11 @@ local FALLBACK = {
     "Garganta Grito de Guerra", "Cuenca de Arathi", "Ojo de la Tormenta", "Valle de Alterac",
     "Playa de los Ancestros", "Isla de la Conquista", "La Batalla por Gilneas", "Cumbres Gemelas",
 }
--- jugadores maximos por mapa (para saber si una partida ya esta llena)
-local CAP = {
-    ["Garganta Grito de Guerra"] = 20, ["Cumbres Gemelas"] = 20, ["La Batalla por Gilneas"] = 20,
-    ["Cuenca de Arathi"] = 30, ["Ojo de la Tormenta"] = 30, ["Playa de los Ancestros"] = 30,
-    ["Valle de Alterac"] = 80, ["Isla de la Conquista"] = 80,
+-- jugadores por equipo en cada mapa
+local TEAM = {
+    ["Garganta Grito de Guerra"] = 10, ["Cumbres Gemelas"] = 10, ["La Batalla por Gilneas"] = 10,
+    ["Cuenca de Arathi"] = 15, ["Ojo de la Tormenta"] = 15, ["Playa de los Ancestros"] = 15,
+    ["Valle de Alterac"] = 40, ["Isla de la Conquista"] = 40,
 }
 
 local bgSet, bgList = {}, {}
@@ -44,65 +55,206 @@ local function BuildBGList()
     for _, n in ipairs(FALLBACK) do add(n) end
 end
 
-------------------------------------------------------------------------
--- Lista "Quien" (/who)
-------------------------------------------------------------------------
-local snapshots = {}      -- { t = GetTime(), counts = {mapa = n}, total = n }
-local whoPending, lastWho = nil, 0
-
-local function SendWhoQuery()
-    if whoPending and GetTime() - whoPending < 8 then return end
-    if FriendsFrame and FriendsFrame:IsShown() then return end   -- no molestar si tienes Social abierto
-    whoPending = GetTime(); lastWho = GetTime()
-    if FriendsFrame then FriendsFrame:UnregisterEvent("WHO_LIST_UPDATE") end
-    SetWhoToUI(1)
-    SendWho("1-90")
+-- Faccion a partir de la raza que muestra la lista Quien (esMX / esES / enUS)
+local ALLY  = { "human", "enan", "elfo de la noche", "elfa de la noche", "gnom", "draenei", "huargen",
+                "worgen", "dwarf", "night elf" }
+local HORDE = { "orc", "no-muert", "no muert", "tauren", "trol", "elfo de sangre", "elfa de sangre",
+                "goblin", "undead", "blood elf" }
+local function RaceFaction(race)
+    if not race then return nil end
+    local r = race:lower()
+    for _, p in ipairs(HORDE) do if r:find(p, 1, true) then return "Horde" end end
+    for _, p in ipairs(ALLY) do if r:find(p, 1, true) then return "Alliance" end end
+    return nil
 end
+local myFaction = nil
+local lastPrediction = nil     -- {top, t}: para aprender cuando entras a la BG
+local lastInvite = nil         -- {t, group}: a quien avisar cuando entras
 
-local function OnWhoList()
-    if not whoPending then return end
-    whoPending = nil
-    local counts, total = {}, 0
-    local n = GetNumWhoResults()
-    for i = 1, n do
-        local _, _, _, _, _, zone = GetWhoInfo(i)
-        if zone and bgSet[zone] then
-            counts[zone] = (counts[zone] or 0) + 1
-            total = total + 1
+------------------------------------------------------------------------
+-- Tu grupo: si un companero entra primero, ya se sabe el mapa
+------------------------------------------------------------------------
+local PREFIX = "ADDELINEBG"
+if RegisterAddonMessagePrefix then RegisterAddonMessagePrefix(PREFIX) end
+local group = {}        -- [nombre] = true (tu grupo de ANTES de entrar a la BG)
+local memberZone = {}   -- [nombre] = { zone, t, src }
+local inviteSet = {}    -- tu grupo en el momento del aviso (por si alguien sale del grupo al entrar)
+
+local function CleanName(n) return n and (n:match("^([^%-]+)") or n) end
+
+local function RefreshGroup()
+    local _, itype = IsInInstance()
+    if itype == "pvp" then return end   -- dentro de la BG se conserva el grupo de antes
+    wipe(group)
+    local me = UnitName("player")
+    local nr = GetNumRaidMembers and GetNumRaidMembers() or 0
+    if nr > 0 then
+        for i = 1, nr do
+            local n = CleanName(GetRaidRosterInfo(i))
+            if n and n ~= me then group[n] = true end
+        end
+    else
+        for i = 1, (GetNumPartyMembers and GetNumPartyMembers() or 0) do
+            local n = CleanName(UnitName("party" .. i))
+            if n and n ~= me then group[n] = true end
         end
     end
-    snapshots[#snapshots + 1] = { t = GetTime(), counts = counts, total = total, results = n }
-    if #snapshots > 20 then table.remove(snapshots, 1) end
+end
+
+local function NoteMember(name, zone, src)
+    name = CleanName(name)
+    if name and (group[name] or inviteSet[name]) and zone and zone ~= "" then
+        memberZone[name] = { zone = zone, t = GetTime(), src = src }
+    end
+end
+
+-- en banda, la lista de la banda ya dice la zona de cada uno
+local function ScanRaidZones()
+    local nr = GetNumRaidMembers and GetNumRaidMembers() or 0
+    for i = 1, nr do
+        local n, _, _, _, _, _, zone = GetRaidRosterInfo(i)
+        NoteMember(n, zone, "banda")
+    end
+end
+
+------------------------------------------------------------------------
+-- Lista "Quien" (/who): cola de consultas espaciadas
+------------------------------------------------------------------------
+local live = {}          -- [mapa] = { total, mine, t }
+local queue = {}
+local pending = nil
+local lastSend = 0
+local truncated = false  -- la lista general se corta en 50 jugadores
+
+local function RestoreWho()
     SetWhoToUI(0)
     if FriendsFrame then FriendsFrame:RegisterEvent("WHO_LIST_UPDATE") end
 end
 
--- Calcula probabilidades por mapa
-local function Predict()
-    local last = snapshots[#snapshots]
-    if not last then return nil end
-    -- comparar con una foto de hace 1-3 minutos para ver que mapa se esta llenando
-    local old
-    for i = #snapshots - 1, 1, -1 do
-        if last.t - snapshots[i].t >= 45 then old = snapshots[i]; break end
+local function Enqueue(q, zone, name) queue[#queue + 1] = { q = q, zone = zone, name = name } end
+
+-- programa una ronda de consultas si no hay nada pendiente
+-- withGroup: primero preguntar por tus companeros de grupo (en que zona estan)
+local function ScheduleRound(withGroup)
+    if pending or #queue > 0 then return end
+    if withGroup and (GetNumRaidMembers and GetNumRaidMembers() or 0) == 0 then
+        local n = 0
+        for name in pairs(group) do
+            if n < 4 then Enqueue('n-"' .. name .. '"', nil, name); n = n + 1 end
+        end
     end
+    if truncated then
+        for _, map in ipairs(bgList) do Enqueue('z-"' .. map .. '"', map) end
+    else
+        Enqueue("1-90", nil)
+    end
+end
+
+local function SendNext(now)
+    if pending then
+        if now - pending.sent > 8 then pending = nil; RestoreWho() end   -- sin respuesta
+        return
+    end
+    if #queue == 0 or now - lastSend < DB.whoGap then return end
+    if FriendsFrame and FriendsFrame:IsShown() then return end   -- no molestar si tienes Social abierto
+    pending = table.remove(queue, 1)
+    pending.sent, lastSend = now, now
+    if FriendsFrame then FriendsFrame:UnregisterEvent("WHO_LIST_UPDATE") end
+    SetWhoToUI(1)
+    SendWho(pending.q)
+end
+
+local function OnWhoList()
+    if not pending then return end
+    local item = pending
+    pending = nil
+    RestoreWho()
+    myFaction = myFaction or UnitFactionGroup("player")
+    local n, now = GetNumWhoResults(), GetTime()
+    for i = 1, n do   -- de paso: donde esta cada companero de grupo
+        local name, _, _, _, _, zone = GetWhoInfo(i)
+        NoteMember(name, zone, "quien")
+    end
+    if item.name then
+        return
+    elseif item.zone then
+        local tot, mine = 0, 0
+        for i = 1, n do
+            local _, _, _, race, _, zone = GetWhoInfo(i)
+            if zone == item.zone then
+                tot = tot + 1
+                if RaceFaction(race) == myFaction then mine = mine + 1 end
+            end
+        end
+        live[item.zone] = { total = tot, mine = mine, t = now }
+    else
+        local c = {}
+        for i = 1, n do
+            local _, _, _, race, _, zone = GetWhoInfo(i)
+            if zone and bgSet[zone] then
+                local e = c[zone] or { total = 0, mine = 0 }
+                e.total = e.total + 1
+                if RaceFaction(race) == myFaction then e.mine = e.mine + 1 end
+                c[zone] = e
+            end
+        end
+        for _, map in ipairs(bgList) do
+            local e = c[map] or { total = 0, mine = 0 }
+            live[map] = { total = e.total, mine = e.mine, t = now }
+        end
+        truncated = (n >= 49)
+    end
+end
+
+local function CopyLive()
+    local t = {}
+    for m, e in pairs(live) do t[m] = { total = e.total, mine = e.mine, t = e.t } end
+    return t
+end
+
+------------------------------------------------------------------------
+-- Modelo de probabilidad
+------------------------------------------------------------------------
+-- a = la invitacion activa (con su "baseline": la lista Quien de antes del aviso)
+local function Predict(a)
+    local open, totalOpen = {}, 0
+    for _, m in ipairs(bgList) do
+        local L = live[m]
+        if L and L.total > 0 and TEAM[m] then
+            local o = math.max(0, TEAM[m] - L.mine)
+            open[m] = o
+            totalOpen = totalOpen + o
+        end
+    end
+    -- si hay partidas a las que les faltan jugadores de tu faccion, el relleno pesa mas
+    local pBack = (totalOpen > 0) and 0.5 or 0.05
+    local pNew = 1 - pBack
+    local hsum = 0
+    for _, m in ipairs(bgList) do hsum = hsum + (DB.history[m] or 0) + 1 end
+
     local list, sum = {}, 0
-    for _, map in ipairs(bgList) do
-        local c = last.counts[map] or 0
-        local d = old and (c - (old.counts[map] or 0)) or 0
-        local score = 0
-        if c > 0 then
-            score = c + 1 + 2 * math.max(d, 0)
-            if CAP[map] and c >= CAP[map] then score = score * 0.4 end   -- ya esta llena
+    for _, m in ipairs(bgList) do
+        local back = (totalOpen > 0) and (open[m] or 0) / totalOpen or 0
+        local new = ((DB.history[m] or 0) + 1) / hsum
+        local score = pBack * back + pNew * new
+        local L = live[m]
+        local base = a and a.baseline and a.baseline[m]
+        local b = base and base.total or 0
+        local enter = 0
+        if a and a.baseT and L and L.t > a.baseT then
+            enter = L.total - b
+            if enter >= 1 then
+                -- un mapa vacio que empieza a llenarse tras el aviso = partida nueva = la tuya
+                score = score * (1 + ((b == 0) and 10 or 4) * math.min(enter, 10))
+            end
         end
-        if score > 0 then
-            list[#list + 1] = { map = map, count = c, delta = d, score = score }
-            sum = sum + score
-        end
+        list[#list + 1] = { map = m, score = score, enter = enter, count = L and L.total or 0,
+                            open = open[m] or 0, fresh = (b == 0) }
+        sum = sum + score
     end
-    for _, e in ipairs(list) do e.pct = math.floor(e.score / sum * 100 + 0.5) end
-    table.sort(list, function(a, b) return a.score > b.score end)
-    return list, last
+    for _, e in ipairs(list) do e.pct = (sum > 0) and math.floor(e.score / sum * 100 + 0.5) or 0 end
+    table.sort(list, function(x, y) return x.score > y.score end)
+    return list
 end
 
 ------------------------------------------------------------------------
@@ -110,7 +262,7 @@ end
 ------------------------------------------------------------------------
 local FONT = "Fonts\\FRIZQT__.TTF"
 local f = CreateFrame("Frame", "AddelineBGFrame", UIParent)
-f:SetSize(250, 58)
+f:SetSize(270, 72)
 f:SetFrameStrata("DIALOG")
 f:SetBackdrop({
     bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8",
@@ -138,20 +290,25 @@ minBtn:SetScript("OnEnter", function(self)
 end)
 minBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
-local mapText = f:CreateFontString(nil, "OVERLAY")
-mapText:SetFont(FONT, 12, "OUTLINE")
+local function Line(size, r, g, b)
+    local fs = f:CreateFontString(nil, "OVERLAY")
+    fs:SetFont(FONT, size, size >= 12 and "OUTLINE" or nil)
+    if r then fs:SetTextColor(r, g, b) end
+    fs:SetJustifyH("LEFT")
+    fs:SetHeight(size + 2)
+    if fs.SetWordWrap then fs:SetWordWrap(false) end
+    return fs
+end
+
+local mapText = Line(12)
 mapText:SetPoint("TOPLEFT", 7, -6)
 mapText:SetPoint("RIGHT", minBtn, "LEFT", -4, 0)
-mapText:SetJustifyH("LEFT")
-
-local altText = f:CreateFontString(nil, "OVERLAY")
-altText:SetFont(FONT, 9)
-altText:SetTextColor(0.75, 0.75, 0.8)
-altText:SetPoint("TOPLEFT", mapText, "BOTTOMLEFT", 0, -3)
+local altText = Line(9, 0.75, 0.75, 0.8)
+altText:SetPoint("TOPLEFT", mapText, "BOTTOMLEFT", 0, -2)
 altText:SetPoint("RIGHT", f, "RIGHT", -6, 0)
-altText:SetHeight(11)
-altText:SetJustifyH("LEFT")
-if altText.SetWordWrap then altText:SetWordWrap(false) end
+local sigText = Line(9, 0.6, 0.85, 1)
+sigText:SetPoint("TOPLEFT", altText, "BOTTOMLEFT", 0, -2)
+sigText:SetPoint("RIGHT", f, "RIGHT", -6, 0)
 
 local bar = CreateFrame("StatusBar", nil, f)
 bar:SetStatusBarTexture("Interface\\RaidFrame\\Raid-Bar-Hp-Fill")
@@ -170,7 +327,7 @@ local function ApplyMin()
     bar:ClearAllPoints(); minBtn:ClearAllPoints()
     if DB.minimized then
         f:SetHeight(24)
-        mapText:Hide(); altText:Hide(); credit:Hide()
+        mapText:Hide(); altText:Hide(); sigText:Hide(); credit:Hide()
         minBtn:SetPoint("RIGHT", -5, 0)
         bar:SetPoint("LEFT", 5, 0)
         bar:SetPoint("RIGHT", minBtn, "LEFT", -4, 0)
@@ -178,8 +335,8 @@ local function ApplyMin()
         minBtn:SetNormalTexture("Interface\\Buttons\\UI-PlusButton-Up")
         minBtn:SetPushedTexture("Interface\\Buttons\\UI-PlusButton-Down")
     else
-        f:SetHeight(58)
-        mapText:Show(); altText:Show(); credit:Show()
+        f:SetHeight(72)
+        mapText:Show(); altText:Show(); sigText:Show(); credit:Show()
         minBtn:SetPoint("TOPRIGHT", -5, -5)
         bar:SetPoint("BOTTOMLEFT", 6, 6)
         bar:SetPoint("BOTTOMRIGHT", -6, 6)
@@ -210,47 +367,64 @@ local function ColorPct(p)
     return "|cffff9966"
 end
 
-local shortLine = ""   -- texto de la version minimizada
+local shortLine = ""
 local LABEL = "|cffd9b3ffBG:|r "
 
-local function UpdateMapText(queueName, isArena, teamSize)
-    if isArena then
-        shortLine = "Arena " .. teamSize .. "c" .. teamSize
+local function UpdateMapText(a)
+    if a.teamSize > 0 then
+        shortLine = "Arena " .. a.teamSize .. "c" .. a.teamSize
         mapText:SetText(LABEL .. "|cffffd100" .. shortLine .. "|r")
-        altText:SetText("")
+        altText:SetText(""); sigText:SetText("")
         return
     end
-    if queueName and bgSet[queueName] then
-        shortLine = queueName
-        mapText:SetText(LABEL .. "|cff33ff33" .. queueName .. "|r 100%")
+    if a.mapName and bgSet[a.mapName] then
+        shortLine = a.mapName
+        mapText:SetText(LABEL .. "|cff33ff33" .. a.mapName .. "|r 100%")
         altText:SetText("Te anotaste a esta BG")
+        sigText:SetText("")
         return
     end
-    local list = Predict()
-    if not list then
+    if a.known then
+        shortLine = a.known.map
+        if a.index ~= 0 then lastPrediction = { top = a.known.map, t = GetTime() } end
+        mapText:SetText(LABEL .. "|cff33ff33" .. a.known.map .. "|r 100% |cff33ff33(confirmado)|r")
+        altText:SetText(("|cff33ff33%s|r (de tu grupo) ya entró a esa BG"):format(a.known.who))
+        local how = (a.known.src == "addon") and "Aviso del addon de tu compañero"
+                 or (a.known.src == "banda") and "Visto en la lista de la banda"
+                 or "Visto en la lista Quién"
+        sigText:SetText(how)
+        return
+    end
+    if not next(live) then
         shortLine = "Aleatoria"
         mapText:SetText(LABEL .. "Aleatoria")
         altText:SetText("Consultando la lista Quién...")
+        sigText:SetText("")
         return
     end
-    if #list == 0 then
-        shortLine = "Partida nueva"
-        mapText:SetText(LABEL .. "Partida nueva")
-        altText:SetText("No hay BG en curso: no se puede saber el mapa")
-        return
-    end
+    local list = Predict(a)
     local top = list[1]
+    if a.index ~= 0 then lastPrediction = { top = top.map, t = GetTime() } end
+    local sure = (top.pct >= 80) and " |cff33ff33(casi seguro)|r" or ((top.pct < 40) and " |cffff9966(dudoso)|r" or "")
     shortLine = ("%s %d%%"):format(top.map, top.pct)
-    mapText:SetText(LABEL .. ColorPct(top.pct) .. top.map .. "|r " .. top.pct .. "%")
+    mapText:SetText(LABEL .. ColorPct(top.pct) .. top.map .. "|r " .. top.pct .. "%" .. sure)
     local parts = {}
-    for i = 2, math.min(3, #list) do
-        parts[#parts + 1] = ("%s %d%%"):format(list[i].map, list[i].pct)
+    for i = 2, math.min(4, #list) do
+        if list[i].pct >= 1 then parts[#parts + 1] = ("%s %d%%"):format(list[i].map, list[i].pct) end
     end
-    if #parts > 0 then
-        altText:SetText("o: " .. table.concat(parts, ", "))
+    altText:SetText(#parts > 0 and ("o: " .. table.concat(parts, ", ")) or "")
+    -- por que: la senal principal del primer mapa
+    local why
+    if top.enter >= 1 then
+        why = ("|cff33ff33+%d jugadores entrando desde que salió tu BG|r"):format(top.enter)
+        if top.fresh then why = why .. " (partida nueva)" end
+    elseif top.open > 0 then
+        why = ("Partida en curso: le faltan %d de tu facción"):format(top.open)
     else
-        altText:SetText(("Única BG en curso (%d jugadores)"):format(top.count))
+        why = "Partida nueva: esperando a que alguien entre..."
     end
+    if pending then why = why .. " |cff999999*|r" end
+    sigText:SetText(why)
 end
 
 local function SetTime(rem, total)
@@ -269,9 +443,16 @@ end
 ------------------------------------------------------------------------
 -- Logica de colas
 ------------------------------------------------------------------------
-local active = nil          -- { index, total, startedAt, alerted = {} }
+local active = nil
 local test = nil
-local acc, scanAcc = 0, 0
+local acc, roundTimer = 0, 0
+
+-- la lista Quien sirve de "foto previa" solo si es reciente
+local function LiveIsFresh()
+    local newest = 0
+    for _, e in pairs(live) do if e.t > newest then newest = e.t end end
+    return newest > 0 and GetTime() - newest < 90
+end
 
 local function Expiration(i)
     local e = GetBattlefieldPortExpiration and GetBattlefieldPortExpiration(i) or 0
@@ -279,14 +460,49 @@ local function Expiration(i)
     return e or 0
 end
 
-local function Tick()
+local function NewInvite(index, mapName, teamSize, total)
     local now = GetTime()
-    -- si el servidor no respondio la consulta, devolver la lista Quien a la ventana Social
-    if whoPending and now - whoPending > 8 then
-        whoPending = nil
-        SetWhoToUI(0)
-        if FriendsFrame then FriendsFrame:RegisterEvent("WHO_LIST_UPDATE") end
+    local a = { index = index, total = total, startedAt = now, alerted = {},
+                mapName = mapName, teamSize = teamSize or 0 }
+    -- foto de la lista Quien de ANTES del aviso (si es reciente)
+    if LiveIsFresh() then
+        a.baseline = CopyLive()
+        a.baseT = now
     end
+    -- donde estaba cada companero ANTES del aviso (para no confundir otra BG suya)
+    RefreshGroup()
+    a.preZone = {}
+    local g = {}
+    wipe(inviteSet)
+    a.members = {}
+    for name in pairs(group) do
+        g[#g + 1] = name
+        inviteSet[name] = true
+        a.members[name] = true
+        local mz = memberZone[name]
+        if mz and now - mz.t < 120 then a.preZone[name] = mz.zone end
+    end
+    if index ~= 0 then lastInvite = { t = now, group = g } end
+    return a
+end
+
+-- un companero de grupo aparece en una BG despues del aviso = ese es tu mapa
+local function CheckKnown(a)
+    if a.known or a.teamSize > 0 or not a.members then return end
+    for name in pairs(a.members) do
+        local mz = memberZone[name]
+        if mz and bgSet[mz.zone] and mz.t >= a.startedAt - 1 and a.preZone[name] ~= mz.zone then
+            a.known = { map = mz.zone, who = name, src = mz.src }
+            if DB.sound then PlaySound("ReadyCheck") end
+            return
+        end
+    end
+end
+
+local function Tick(e)
+    local now = GetTime()
+    SendNext(now)
+
     local confirmIndex, queuedBG = nil, false
     for i = 1, (MAX_BATTLEFIELD_QUEUES or 2) do
         local status, mapName, _, _, _, teamSize = GetBattlefieldStatus(i)
@@ -294,9 +510,7 @@ local function Tick()
             confirmIndex = i
             if not active or active.index ~= i then
                 local exp = Expiration(i)
-                active = { index = i, total = (exp > 3 and exp) or 80, startedAt = now, alerted = {},
-                           mapName = mapName, teamSize = teamSize or 0 }
-                if DB.scan and (teamSize or 0) == 0 then SendWhoQuery() end   -- dato fresco
+                active = NewInvite(i, mapName, teamSize, (exp > 3 and exp) or 80)
                 if DB.sound then PlaySound("RaidWarning") end
             end
         elseif status == "queued" and (teamSize or 0) == 0 then
@@ -304,16 +518,35 @@ local function Tick()
         end
     end
 
-    -- mientras esperas en cola, mirar la lista Quien cada 40 s
-    if queuedBG and DB.scan and now - lastWho > 40 then SendWhoQuery() end
+    -- consultas: cada 30 s en cola; seguido (cada pocos segundos) con el aviso abierto
+    roundTimer = roundTimer + e
+    local openInvite = active and active.teamSize == 0 and not active.known
+                       and not (active.mapName and bgSet[active.mapName])
+    if openInvite then
+        ScanRaidZones()
+        CheckKnown(active)
+        openInvite = not active.known
+    end
+    local scanning = DB.scan and (openInvite or queuedBG)
+    if scanning then
+        if active or roundTimer >= 30 then
+            roundTimer = 0
+            ScheduleRound(openInvite and active.index ~= 0)
+        end
+    end
 
     if test then
-        confirmIndex = 0
         active = test
     elseif not confirmIndex then
         active = nil
         f:Hide()
         return
+    end
+
+    -- si no habia foto previa, la primera lectura despues del aviso sirve de base
+    if not active.baseline and LiveIsFresh() then
+        active.baseline = CopyLive()
+        active.baseT = now
     end
 
     local rem
@@ -326,7 +559,7 @@ local function Tick()
     end
     rem = math.max(0, rem)
 
-    UpdateMapText(active.mapName, active.teamSize > 0, active.teamSize)
+    UpdateMapText(active)
     SetTime(rem, active.total)
 
     for _, mark in ipairs({ 20, 10 }) do
@@ -342,18 +575,61 @@ local driver = CreateFrame("Frame")
 driver:SetScript("OnUpdate", function(self, e)
     acc = acc + e
     if acc < 0.1 then return end
+    Tick(acc)
     acc = 0
-    Tick()
 end)
+
+-- Aprender: al entrar a la BG se guarda el mapa real
+local function Learn()
+    local _, itype = IsInInstance()
+    if itype ~= "pvp" then return end
+    local zone = GetRealZoneText()
+    if not zone or not bgSet[zone] then return end
+    -- avisar a tu grupo de antes (los que tengan el addon lo ven al instante)
+    if lastInvite and GetTime() - lastInvite.t < 300 and SendAddonMessage then
+        for _, name in ipairs(lastInvite.group) do
+            SendAddonMessage(PREFIX, "IN:" .. zone, "WHISPER", name)
+        end
+        lastInvite = nil
+    end
+    DB.history[zone] = (DB.history[zone] or 0) + 1
+    if lastPrediction and GetTime() - lastPrediction.t < 300 then
+        DB.stats.total = DB.stats.total + 1
+        if lastPrediction.top == zone then
+            DB.stats.hits = DB.stats.hits + 1
+            Print(("acerté el mapa: |cff33ff33%s|r (%d de %d)"):format(zone, DB.stats.hits, DB.stats.total))
+        else
+            Print(("dije %s pero era |cffffd100%s|r. Lo tengo en cuenta. (%d de %d)"):format(
+                lastPrediction.top, zone, DB.stats.hits, DB.stats.total))
+        end
+    end
+    lastPrediction = nil
+end
 
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("WHO_LIST_UPDATE")
 ev:RegisterEvent("PLAYER_ENTERING_WORLD")
-ev:SetScript("OnEvent", function(self, event)
-    if event == "WHO_LIST_UPDATE" then OnWhoList()
-    elseif event == "PLAYER_ENTERING_WORLD" then BuildBGList() end
+ev:RegisterEvent("PARTY_MEMBERS_CHANGED")
+ev:RegisterEvent("RAID_ROSTER_UPDATE")
+ev:RegisterEvent("CHAT_MSG_ADDON")
+ev:SetScript("OnEvent", function(self, event, prefix, msg, channel, sender)
+    if event == "WHO_LIST_UPDATE" then
+        OnWhoList()
+    elseif event == "PARTY_MEMBERS_CHANGED" or event == "RAID_ROSTER_UPDATE" then
+        RefreshGroup()
+    elseif event == "CHAT_MSG_ADDON" then
+        if prefix ~= PREFIX or not msg then return end
+        local map = msg:match("^IN:(.+)$")
+        if map and bgSet[map] then NoteMember(sender, map, "addon") end
+    else
+        myFaction = UnitFactionGroup("player")
+        BuildBGList()
+        Learn()
+        RefreshGroup()
+    end
 end)
 BuildBGList()
+RefreshGroup()
 
 ------------------------------------------------------------------------
 -- Comandos: /bgi
@@ -363,17 +639,30 @@ SLASH_ADDELINEBGI1 = "/bgi"
 SlashCmdList.ADDELINEBGI = function(msg)
     local cmd = strlower(msg or "")
     if cmd == "test" then
-        test = { index = 0, total = 80, startedAt = GetTime(), alerted = {}, mapName = nil, teamSize = 0 }
-        if DB.scan then SendWhoQuery() end
-        Print("prueba de 80 s (escribe /bgi stop para cerrarla)")
+        test = { index = 0, total = 80, startedAt = GetTime(), alerted = {}, teamSize = 0 }
+        if next(live) then test.baseline = CopyLive(); test.baseT = GetTime() end
+        ScheduleRound()
+        Print("prueba de 80 s con datos reales de la lista Quién (/bgi stop para cerrarla)")
     elseif cmd == "stop" then
         test = nil
     elseif cmd == "quien" then
-        local list, snap = Predict()
-        if not snap then Print("todavía no hay datos: se consulta la lista Quién...") SendWhoQuery() return end
-        Print(("lista Quién: %d jugadores, %d en BG (hace %ds)"):format(snap.results, snap.total, GetTime() - snap.t))
-        for _, e in ipairs(list) do Print(("  %s: %d jugadores (%d%%)"):format(e.map, e.count, e.pct)) end
-        if snap.results >= 49 then Print("|cffffd100ojo: la lista Quién se corta en 50 jugadores|r") end
+        if not next(live) then Print("todavía no hay datos: consultando la lista Quién...") ScheduleRound() return end
+        Print("jugadores por mapa (de tu facción / total):")
+        for _, m in ipairs(bgList) do
+            local L = live[m]
+            if L and L.total > 0 then
+                Print(("  %s: %d / %d  (hace %ds)"):format(m, L.mine, L.total, GetTime() - L.t))
+            end
+        end
+        if truncated then Print("|cffffd100la lista Quién se corta en 50: se consulta mapa por mapa|r") end
+    elseif cmd == "stats" then
+        local s = DB.stats
+        Print(("aciertos: %d de %d%s"):format(s.hits, s.total,
+            s.total > 0 and (" (" .. math.floor(s.hits / s.total * 100 + 0.5) .. "%)") or ""))
+        Print("mapas que te han salido:")
+        for _, m in ipairs(bgList) do
+            if (DB.history[m] or 0) > 0 then Print(("  %s: %d"):format(m, DB.history[m])) end
+        end
     elseif cmd == "mover" then
         DB.locked = not DB.locked; ApplyPoint()
         if not DB.locked then test = test or { index = 0, total = 120, startedAt = GetTime(), alerted = {}, teamSize = 0 } end
@@ -386,9 +675,10 @@ SlashCmdList.ADDELINEBGI = function(msg)
         DB.scan = not DB.scan; Print("usar la lista Quién para adivinar el mapa " .. OnOff(DB.scan))
     else
         Print("comandos:")
-        Print("  /bgi test - ver la ventana de prueba   (/bgi stop para cerrarla)")
-        Print("  /bgi quien - ver cuántos jugadores hay en cada BG ahora")
-        Print("  /bgi mover - mover / bloquear la ventana    /bgi reset - volver a su lugar")
+        Print("  /bgi test - ventana de prueba con datos reales   (/bgi stop para cerrarla)")
+        Print("  /bgi quien - jugadores en cada BG ahora (de tu facción / total)")
+        Print("  /bgi stats - aciertos y mapas que más te salen")
+        Print("  /bgi mover - mover / fijar la ventana    /bgi reset - volver a su lugar")
         Print("  /bgi sonido - avisos sonoros (" .. (DB.sound and "on" or "off") .. ")")
         Print("  /bgi escanear - usar la lista Quién (" .. (DB.scan and "on" or "off") .. ")")
     end

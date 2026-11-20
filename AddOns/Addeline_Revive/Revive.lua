@@ -30,7 +30,9 @@ local defaults = {
     autoRelease = false,
     autoAt      = 2.5,
     sound       = true,
-    showAlive   = false,
+    showAlive   = false,  -- (antiguo, sin uso)
+    mini        = true,   -- recuadro pequenito estando vivo en BG
+    miniPoint   = nil,
     locked      = false,
     debug       = false,
     point       = nil,
@@ -176,8 +178,62 @@ local function SetDefaultPoint()
     f:SetPoint("TOP", UIParent, "TOP", math.floor(w * 0.294 + 0.5), -math.floor(h * 0.207 + 0.5))
 end
 
+------------------------------------------------------------------------
+-- Recuadro pequenito (estando vivo en BG)
+------------------------------------------------------------------------
+local mini = CreateFrame("Frame", "AddelineReviveMini", UIParent)
+mini:SetSize(76, 20)
+mini:SetFrameStrata("MEDIUM")
+mini:SetBackdrop({
+    bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8",
+    edgeSize = 1, insets = { left = 1, right = 1, top = 1, bottom = 1 },
+})
+mini:SetBackdropColor(0.04, 0.02, 0.08, 0.8)
+mini:SetBackdropBorderColor(0.7, 0.4, 1, 0.9)
+mini:SetMovable(true)
+mini:SetClampedToScreen(true)
+mini:RegisterForDrag("LeftButton")
+mini:SetScript("OnDragStart", function(self) if not DB.locked then self:StartMoving() end end)
+mini:SetScript("OnDragStop", function(self)
+    self:StopMovingOrSizing()
+    local p, _, rp, x, y = self:GetPoint()
+    DB.miniPoint = { p, rp, x, y }
+end)
+mini:SetScript("OnEnter", function(self)
+    GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+    GameTooltip:SetText("Próxima ola de resurrección", 1, 1, 1)
+    GameTooltip:AddLine("Al morir se abre el contador grande.", 0.8, 0.8, 0.8)
+    GameTooltip:AddLine("/brt mini para ocultarlo", 0.6, 0.6, 0.6)
+    GameTooltip:Show()
+end)
+mini:SetScript("OnLeave", function() GameTooltip:Hide() end)
+mini:Hide()
+
+local miniText = mini:CreateFontString(nil, "OVERLAY")
+miniText:SetFont("Fonts\\FRIZQT__.TTF", 11, "OUTLINE")
+miniText:SetPoint("CENTER", 0, 1)
+
+local miniBar = CreateFrame("StatusBar", nil, mini)
+miniBar:SetStatusBarTexture("Interface\\Buttons\\WHITE8X8")
+miniBar:SetPoint("BOTTOMLEFT", 2, 2)
+miniBar:SetPoint("BOTTOMRIGHT", -2, 2)
+miniBar:SetHeight(2)
+miniBar:SetMinMaxValues(0, 1)
+
+local function SetMiniDefaultPoint()
+    mini:ClearAllPoints()
+    mini:SetPoint("TOP", f, "TOP", 0, 0)
+end
+
 local function ApplySettings()
     f:EnableMouse(not DB.locked)
+    mini:EnableMouse(true)
+    if DB.miniPoint then
+        mini:ClearAllPoints()
+        mini:SetPoint(DB.miniPoint[1], UIParent, DB.miniPoint[2], DB.miniPoint[3], DB.miniPoint[4])
+    else
+        SetMiniDefaultPoint()
+    end
     if DB.point then
         f:ClearAllPoints()
         f:SetPoint(DB.point[1], UIParent, DB.point[2], DB.point[3], DB.point[4])
@@ -218,9 +274,31 @@ end
 local function ShouldShow()
     if state.test then return true end
     if not state.inPvP then return false end
-    if UnitIsDeadOrGhost("player") then return true end
-    return DB.showAlive
+    return UnitIsDeadOrGhost("player")
 end
+
+local function ShouldShowMini()
+    if state.test then return true end
+    return DB.mini and state.inPvP and not UnitIsDeadOrGhost("player")
+end
+
+local miniElapsed = 0
+mini:SetScript("OnUpdate", function(self, e)
+    miniElapsed = miniElapsed + e
+    if miniElapsed < 0.1 then return end
+    miniElapsed = 0
+    if not ShouldShowMini() then self:Hide(); return end
+    local rem, P = Remaining(), Period()
+    if not rem then
+        miniText:SetText("|cffcc66ffRez|r |cff999999?|r")
+        miniBar:SetValue(0)
+        return
+    end
+    local c = (rem <= 5) and "|cffffd100" or "|cffffffff"
+    miniText:SetText(("|cffcc66ffRez|r %s%d s|r"):format(c, math.ceil(rem)))
+    miniBar:SetValue(rem / P)
+    if rem <= 5 then miniBar:SetStatusBarColor(1, 0.8, 0.1) else miniBar:SetStatusBarColor(0.7, 0.4, 1) end
+end)
 
 local elapsed = 0
 f:SetScript("OnUpdate", function(self, e)
@@ -381,6 +459,7 @@ ev:SetScript("OnEvent", function(self, event, ...)
     end
 
     if ShouldShow() then f:Show() end
+    if ShouldShowMini() then mini:Show() end
 end)
 
 ------------------------------------------------------------------------
@@ -395,7 +474,7 @@ SlashCmdList.BGREZTIMER = function(msg)
     if cmd == "test" then
         state.test = not state.test
         if state.test and not state.ref then SetAnchor(GetTime() + 12, "prueba", false) end
-        if state.test then f:Show()
+        if state.test then f:Show(); mini:Show()
         elseif not state.inPvP then ClearPhase() end
         Print("modo prueba " .. OnOff(state.test) .. " (arrastra la ventana para moverla)")
     elseif cmd == "lock" then
@@ -419,12 +498,14 @@ SlashCmdList.BGREZTIMER = function(msg)
         Print(("liberación automática %s a %.1f s"):format(OnOff(DB.autoRelease), DB.autoAt))
     elseif cmd == "sonido" then
         DB.sound = not DB.sound; Print("sonido " .. OnOff(DB.sound))
-    elseif cmd == "vivo" then
-        DB.showAlive = not DB.showAlive; Print("mostrar estando vivo en BG " .. OnOff(DB.showAlive))
+    elseif cmd == "vivo" or cmd == "mini" then
+        DB.mini = not DB.mini; Print("recuadro pequeño estando vivo en BG " .. OnOff(DB.mini))
+        if ShouldShowMini() then mini:Show() end
     elseif cmd == "debug" then
         DB.debug = not DB.debug; Print("debug " .. OnOff(DB.debug))
     elseif cmd == "reset" then
         DB.point = nil; SetDefaultPoint()
+        DB.miniPoint = nil; SetMiniDefaultPoint()
         Print("posición restablecida")
     elseif cmd == "estado" then
         local rem = Remaining()
@@ -439,7 +520,8 @@ SlashCmdList.BGREZTIMER = function(msg)
         Print("  alerta <seg> - segundo del aviso sonoro (actual " .. DB.alertAt .. ")")
         Print("  ventana <alto> <bajo> - ventana verde para liberar (actual " .. DB.winHigh .. "-" .. DB.winLow .. ")")
         Print("  auto on|off [seg] - liberar automáticamente (" .. (DB.autoRelease and "on" or "off") .. ")")
-        Print("  sonido | vivo | estado | debug | reset")
+        Print("  mini - recuadro pequeño estando vivo en BG (" .. (DB.mini and "on" or "off") .. ")")
+        Print("  sonido | estado | debug | reset")
     end
 end
 
