@@ -1,10 +1,12 @@
-Addeline.RegisterModule("Addeline_Sanadores", "sanadores", "Marca Sanadores", "Icono de sanador encima de la cabeza de los sanadores enemigos (tecla V).", "/sanadores", function()
+Addeline.RegisterModule("Addeline_Sanadores", "sanadores", "Marca Sanadores", "Circulo verde sobre los sanadores enemigos (tecla V) y rombo azul sobre los aliados (Mayus+V).", "/sanadores", function()
 --[[
   Addeline Marca Sanadores  -  by Camilo Andres Serrano Sanchez (Addeline)
   Cliente 4.3.4 (Interface 40300)
 
   Pone un icono de sanador encima de la placa de nombre (la barra sobre la
-  cabeza) de los sanadores enemigos.
+  cabeza) de los sanadores enemigos (circulo verde) y de los aliados (rombo
+  azul). El aviso del chat dice si el sanador enemigo estuvo desde el inicio
+  de la BG o si entro despues (y en que minuto).
 
   Como detecta a los sanadores:
     1. Registro de combate: un enemigo lanza un hechizo que SOLO usan los
@@ -23,10 +25,18 @@ local band = bit.band
 local defaults = {
     size     = 34,
     announce = true,
+    allies   = true,   -- rombo azul sobre los sanadores de tu bando
+    allySize = 26,
 }
 
 local DB
-local healers = {}      -- [nombre] = motivo
+local healers = {}      -- [nombre] = motivo (enemigos)
+local allyHealers = {}  -- [nombre] = motivo (aliados)
+local pendingAnnounce = {}  -- avisos esperando la primera lectura del marcador
+-- quien estaba en la BG y desde cuando (para decir si el sanador estuvo desde el inicio)
+local seen = {}         -- [nombre] = segundos de partida en que se le vio por primera vez
+local baseline = nil    -- segundos de partida de nuestra primera lectura del marcador
+local maxScores = 0
 local plates  = {}      -- [placa] = { name = FontString, icon = Frame }
 local knownChildren = 0
 
@@ -51,6 +61,7 @@ local HEALER_SPECS = {
 }
 
 local HOSTILE_PLAYER = COMBATLOG_OBJECT_REACTION_HOSTILE
+local FRIENDLY       = COMBATLOG_OBJECT_REACTION_FRIENDLY
 local TYPE_PLAYER    = COMBATLOG_OBJECT_TYPE_PLAYER
 
 local function Print(msg)
@@ -63,6 +74,7 @@ end
 
 -- Icono propio del addon (healer.tga, 64x64 con transparencia)
 local ICON_TEX = "Interface\\AddOns\\Addeline\\media\\healer"
+local ALLY_TEX = "Interface\\AddOns\\Addeline\\media\\healer_ally"   -- rombo azul
 
 ------------------------------------------------------------------------
 -- Placas de nombre
@@ -100,8 +112,15 @@ local function CreateIcon(plate)
     local tex = icon:CreateTexture(nil, "ARTWORK")
     tex:SetAllPoints()
     tex:SetTexture(ICON_TEX)
+    icon.tex = tex
     icon:Hide()
     return icon
+end
+
+local function ShowIcon(icon, texPath, size)
+    if icon.cur ~= texPath then icon.tex:SetTexture(texPath); icon.cur = texPath end
+    if icon:GetWidth() ~= size then icon:SetSize(size, size) end
+    icon:Show()
 end
 
 local function ScanChildren()
@@ -124,10 +143,9 @@ local function UpdatePlates()
             local name = info.name and info.name:GetText()
             if name then name = name:gsub("%s*%(%*%)$", "") end  -- jugadores de otro reino: "Nombre (*)"
             if name and healers[name] then
-                if info.icon:GetWidth() ~= DB.size then
-                    info.icon:SetSize(DB.size, DB.size)
-                end
-                info.icon:Show()
+                ShowIcon(info.icon, ICON_TEX, DB.size)
+            elseif name and DB.allies and allyHealers[name] then
+                ShowIcon(info.icon, ALLY_TEX, DB.allySize)
             else
                 info.icon:Hide()
             end
@@ -138,13 +156,55 @@ end
 ------------------------------------------------------------------------
 -- Deteccion de sanadores
 ------------------------------------------------------------------------
+-- segundos que lleva la partida (nil si el cliente no lo da)
+local function RunTime()
+    local ms = GetBattlefieldInstanceRunTime and GetBattlefieldInstanceRunTime()
+    if ms and ms > 0 then return ms / 1000 end
+end
+
+local inInstance, inArena = false, false
+local START_WINDOW = 150   -- 2 min de preparacion + margen
+
+-- "desde el inicio" / "entró en el min X" / "ya estaba cuando llegaste"
+local function ArrivalText(name)
+    if inArena then return "desde el inicio" end
+    local first = seen[name]
+    if first == nil then
+        -- no sale en el marcador todavia: acaba de entrar
+        return "|cffff9900acaba de entrar|r"
+    end
+    if first <= START_WINDOW then return "desde el inicio" end
+    if baseline and first > baseline + 1 then
+        local rt = RunTime()
+        if rt and rt - first < 60 then return "|cffff9900acaba de entrar|r" end
+        return ("|cffffd100entró en el min %d|r"):format(math.floor(first / 60))
+    end
+    return "|cff999999ya estaba cuando llegaste|r"
+end
+
+local function Announce(name, reason)
+    Print(("sanador enemigo: |cff33ff33%s|r (%s) - %s"):format(name, reason, ArrivalText(name)))
+end
+
 local function AddHealer(name, reason)
     name = StripRealm(name)
     if not name or healers[name] then return end
+    allyHealers[name] = nil
     healers[name] = reason
     if DB.announce then
-        Print(("sanador enemigo: |cff33ff33%s|r (%s)"):format(name, reason))
+        if inInstance and not inArena and not baseline then
+            pendingAnnounce[name] = reason      -- se avisa al leer el marcador
+            RequestBattlefieldScoreData()
+        else
+            Announce(name, reason)
+        end
     end
+end
+
+local function AddAllyHealer(name, reason)
+    name = StripRealm(name)
+    if not name or allyHealers[name] or healers[name] or name == UnitName("player") then return end
+    allyHealers[name] = reason
 end
 
 local function OnCombatLog(...)
@@ -153,33 +213,50 @@ local function OnCombatLog(...)
     if ev ~= "SPELL_CAST_SUCCESS" and ev ~= "SPELL_HEAL" and ev ~= "SPELL_AURA_APPLIED" then return end
     local spec = HEALER_SPELLS[spellId]
     if not spec then return end
-    if band(srcFlags or 0, HOSTILE_PLAYER) == 0 or band(srcFlags or 0, TYPE_PLAYER) == 0 then return end
-    AddHealer(srcName, spec)
+    local flags = srcFlags or 0
+    if band(flags, TYPE_PLAYER) == 0 then return end
+    if band(flags, HOSTILE_PLAYER) ~= 0 then
+        AddHealer(srcName, spec)
+    elseif band(flags, FRIENDLY) ~= 0 then
+        AddAllyHealer(srcName, spec)
+    end
 end
 
 local function ReadScoreboard()
     if not GetNumBattlefieldScores then return end
     local myFaction = GetBattlefieldArenaFaction and GetBattlefieldArenaFaction()
-    for i = 1, GetNumBattlefieldScores() do
+    local n = GetNumBattlefieldScores()
+    -- si el marcador esta filtrado por faccion (menos gente de la normal) no sirve
+    -- para saber quien entro
+    local full = n >= maxScores * 0.7
+    if n > maxScores then maxScores = n end
+    local rt = RunTime() or 0
+    for i = 1, n do
         local t = { GetBattlefieldScore(i) }
-        local name, faction = t[1], t[6]
-        if name and (myFaction == nil or faction ~= myFaction) then
-            -- la especializacion suele venir al final; se busca por texto
-            for j = #t, 7, -1 do
+        local name, faction = StripRealm(t[1]), t[6]
+        if name then
+            if full and seen[name] == nil then seen[name] = rt end
+            local spec
+            for j = #t, 7, -1 do   -- la especializacion suele venir al final
                 local v = t[j]
-                if type(v) == "string" and HEALER_SPECS[v] then
-                    AddHealer(name, v)
-                    break
-                end
+                if type(v) == "string" and HEALER_SPECS[v] then spec = v; break end
+            end
+            if spec then
+                if myFaction == nil or faction ~= myFaction then AddHealer(name, spec)
+                else AddAllyHealer(name, spec) end
             end
         end
+    end
+    if full and n > 0 and not baseline then
+        baseline = rt
+        for name, reason in pairs(pendingAnnounce) do Announce(name, reason) end
+        wipe(pendingAnnounce)
     end
 end
 
 ------------------------------------------------------------------------
 -- Bucle principal
 ------------------------------------------------------------------------
-local inInstance = false
 local scoreTimer, acc = 0, 0
 local driver = CreateFrame("Frame")
 driver:SetScript("OnUpdate", function(self, e)
@@ -190,7 +267,7 @@ driver:SetScript("OnUpdate", function(self, e)
     acc = 0
     ScanChildren()
     UpdatePlates()
-    if inInstance and scoreTimer > 15 then
+    if inInstance and scoreTimer > (baseline and 10 or 3) then
         scoreTimer = 0
         RequestBattlefieldScoreData()
     end
@@ -211,9 +288,14 @@ ev:SetScript("OnEvent", function(self, event, ...)
     end
     if not DB then return end
     if event == "PLAYER_ENTERING_WORLD" then
-        wipe(healers)
         local _, itype = IsInInstance()
+        local was = inInstance
         inInstance = (itype == "pvp" or itype == "arena")
+        inArena = (itype == "arena")
+        if not (was and inInstance) then   -- nueva BG (o salimos): empezar de cero
+            wipe(healers); wipe(allyHealers); wipe(seen); wipe(pendingAnnounce)
+            baseline, maxScores = nil, 0
+        end
         scoreTimer = 15
     elseif event == "UPDATE_BATTLEFIELD_SCORE" then
         if inInstance then ReadScoreboard() end
@@ -234,9 +316,20 @@ SlashCmdList.ADDELINESANADORES = function(msg)
     if cmd == "lista" then
         local n = 0
         for name, reason in pairs(healers) do
-            n = n + 1; Print(("  %s (%s)"):format(name, reason))
+            n = n + 1; Print(("  |cffff5555enemigo|r %s (%s) - %s"):format(name, reason, ArrivalText(name)))
         end
-        if n == 0 then Print("no se han detectado sanadores enemigos todavía") end
+        for name, reason in pairs(allyHealers) do
+            n = n + 1; Print(("  |cff3399ffaliado|r %s (%s)"):format(name, reason))
+        end
+        if n == 0 then Print("no se han detectado sanadores todavía") end
+    elseif cmd == "aliados" then
+        DB.allies = not DB.allies
+        Print("rombo azul sobre los sanadores aliados " .. OnOff(DB.allies) ..
+              " (necesitas ver las placas aliadas: Mayús+V)")
+    elseif cmd == "testaliado" then
+        local name = UnitName("target")
+        if name then allyHealers[name] = "prueba"; healers[name] = nil; Print("aliado de prueba: " .. name)
+        else Print("selecciona a alguien primero") end
     elseif cmd == "test" then
         local name = UnitName("target")
         if name then
@@ -253,10 +346,12 @@ SlashCmdList.ADDELINESANADORES = function(msg)
         DB.announce = not DB.announce
         Print("avisar en el chat cuando se detecta un sanador " .. OnOff(DB.announce))
     elseif cmd == "limpiar" then
-        wipe(healers); Print("lista de sanadores borrada")
+        wipe(healers); wipe(allyHealers); Print("lista de sanadores borrada")
     else
         Print("comandos:")
-        Print("  /sanadores lista - ver sanadores detectados")
+        Print("  /sanadores lista - ver sanadores detectados (enemigos y aliados)")
+        Print("  /sanadores aliados - rombo azul sobre sanadores aliados (" .. (DB.allies and "on" or "off") .. ")")
+        Print("  /sanadores testaliado - marcar tu objetivo como sanador aliado (para probar)")
         Print("  /sanadores test - marcar tu objetivo como sanador (para probar)")
         Print("  /sanadores tamano <12-80> - tamaño del icono (actual " .. DB.size .. ")")
         Print("  /sanadores anunciar - avisos en el chat (" .. (DB.announce and "on" or "off") .. ")")

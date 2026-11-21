@@ -16,7 +16,7 @@ Cada característica es un addon aparte, así que en la lista de **Accesorios** 
 | **<Addeline> Revive** | Cuenta regresiva para la próxima resurrección del cementerio en BG: quédate viendo la pelea desde tu cadáver y libera el espíritu cuando se ponga **verde**. Estando vivo muestra un recuadro pequeñito con la próxima ola (`/brt mini`). | `/brt` |
 | **<Addeline> ¿Quién me mató?** | Al morir te dice quién te mató, con qué hechizo, cuánto daño y si fue crítico. | `/qmm` |
 | **<Addeline> Registro de muertes** | Panel en pantalla con cada muerte de la BG (cerca o en todo el mapa): `[Clase] Asesino` → `[Clase] Víctima`, con el ícono del hechizo. | `/muertes` |
-| **<Addeline> Marca Sanadores** | Pone un ícono de sanador encima de la cabeza de los sanadores enemigos. | `/sanadores` |
+| **<Addeline> Marca Sanadores** | Círculo verde sobre los sanadores enemigos y rombo azul sobre los aliados. El aviso del chat dice si el sanador enemigo estuvo desde el inicio, si entró después (minuto) o si acaba de entrar. | `/sanadores` |
 | **<Addeline> Tiempos** | Muestra los segundos que faltan encima de tus poderes en recarga. | `/tiempos` |
 | **<Addeline> Info de BG** | Al salir la BG: mapa al **100%** si alguien de tu grupo ya entró; si no, mapa probable que se actualiza en vivo (lista *Quién*: gente entrando, cupos de tu facción, historial) y temporizador completo para entrar. | `/bgi` |
 | **<Addeline> Recount** | Medidor de daño y sanación en español, con colores e íconos de clase. Comparte el top 10 en el chat sin chocar con el antispam. | `/adelinerecount` |
