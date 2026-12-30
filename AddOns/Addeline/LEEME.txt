@@ -15,6 +15,8 @@ INSTALACION
        <Addeline> Tiempos
        <Addeline> Info de BG
        <Addeline> Recount
+       <Addeline> Hora en el chat
+       <Addeline> Copiar del chat
      Activa o desactiva cada una como quieras.
 
 QUE HACE CADA UNA
@@ -25,6 +27,10 @@ QUE HACE CADA UNA
   Tiempos .............. segundos encima de tus poderes en recarga       (/tiempos)
   Info de BG ........... mapa probable + temporizador para entrar        (/bgi)
   Recount .............. dano / sanacion en espanol con colores de clase (/adelinerecount)
+                         y mensajes programados al chat              (/mensajes)
+  Hora en el chat ...... la hora al lado de cada mensaje             (/hora)
+  Copiar del chat ...... copiar links y mensajes del chat            (/copiar)
 
 /addeline muestra que partes estan activas.
-Escribe cualquiera de los comandos solo para ver todas sus opciones.
+Escribe un comando solo para ver sus opciones (Recount, mensajes y copiar
+abren su ventana).

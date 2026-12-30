@@ -6,7 +6,7 @@ Addeline.RegisterModule("Addeline_Tiempos", "tiempos", "Tiempos sobre poderes", 
   Escribe el tiempo restante encima de cada poder en recarga, conservando la
   espiral de Blizzard y dejando ver el icono:
 
-     mas de 1 minuto   ->  "1m 20"   blanco
+     mas de 1 minuto   ->  "2m"      blanco
      de 6 a 59 s       ->  "45"      amarillo
      menos de 6 s      ->  "5.4"     rojo
 
@@ -19,6 +19,8 @@ local defaults = {
     scale       = 0.45,  -- tamano de letra relativo al boton
     minDuration = 2.0,   -- ignora recargas mas cortas (recarga global)
     minSize     = 20,    -- no escribe en iconos mas pequenos que esto
+    castbar     = true,  -- segundos que faltan en tu barra de casteo
+    castOthers  = true,  -- tambien en la barra de casteo del objetivo y del foco
 }
 
 local DB
@@ -98,8 +100,8 @@ driver:SetScript("OnUpdate", function(self, e)
                     o.fs:SetText(("%dh"):format(ceil(rem / 3600)))
                     o.fs:SetTextColor(0.85, 0.85, 0.85)
                 elseif rem >= 60 then
-                    SetFontSize(o, floor(base * 0.75))
-                    o.fs:SetText(("%dm %02d"):format(floor(rem / 60), floor(rem % 60)))
+                    SetFontSize(o, floor(base * 0.9))
+                    o.fs:SetText(("%dm"):format(ceil(rem / 60)))
                     o.fs:SetTextColor(1, 1, 1)
                 elseif rem >= 6 then
                     SetFontSize(o, base)
@@ -114,6 +116,97 @@ driver:SetScript("OnUpdate", function(self, e)
         end
     end
 end)
+
+------------------------------------------------------------------------
+-- Barras de accion: se lee la recarga de cada boton directamente
+-- (no depende de la espiral, asi siempre sale el numero)
+------------------------------------------------------------------------
+local BAR_PREFIXES = { "ActionButton", "MultiBarBottomLeftButton", "MultiBarBottomRightButton",
+                       "MultiBarRightButton", "MultiBarLeftButton", "BonusActionButton" }
+local barButtons = {}
+
+local function CollectButtons()
+    wipe(barButtons)
+    for _, pre in ipairs(BAR_PREFIXES) do
+        for i = 1, 12 do
+            local b = _G[pre .. i]
+            if b then
+                local cd = _G[pre .. i .. "Cooldown"]
+                if cd then cd.noCooldownCount = true end   -- de estos se encarga el lector
+                barButtons[#barButtons + 1] = b
+            end
+        end
+    end
+end
+CollectButtons()
+
+local function ButtonSlot(b)
+    if ActionButton_GetPagedID then
+        local ok, id = pcall(ActionButton_GetPagedID, b)
+        if ok and id and id > 0 then return id end
+    end
+    return b.action
+end
+
+local scanAcc = 0
+local scanner = CreateFrame("Frame")
+scanner:SetScript("OnUpdate", function(self, e)
+    scanAcc = scanAcc + e
+    if scanAcc < 0.1 or not DB then return end
+    scanAcc = 0
+    for _, b in ipairs(barButtons) do
+        local slot = b:IsVisible() and ButtonSlot(b)
+        local o = b.addelineTiempo
+        local start, duration, enable
+        if slot and HasAction(slot) then start, duration, enable = GetActionCooldown(slot) end
+        if start and start > 0 and duration and duration >= DB.minDuration and enable == 1 and start + duration > GetTime() then
+            if not o then
+                -- el texto va sobre el boton (no sobre la espiral)
+                o = GetOverlay(b)
+                o:SetAllPoints(b)
+            end
+            o:SetFrameLevel(b:GetFrameLevel() + 6)
+            if o.start ~= start or o.duration ~= duration or not o:IsShown() then
+                o.start, o.duration = start, duration
+                o:Show()
+                active[o] = true
+            end
+        elseif o and o:IsShown() then
+            o:Hide(); active[o] = nil
+        end
+    end
+end)
+
+------------------------------------------------------------------------
+-- Barra de casteo: "Raptor fosilizado  1.3" (segundos que faltan, en el centro)
+------------------------------------------------------------------------
+local CAST_BARS = {
+    { "CastingBarFrame",     "player", true  },   -- la tuya
+    { "TargetFrameSpellBar", "target", false },   -- la de tu objetivo
+    { "FocusFrameSpellBar",  "focus",  false },   -- la de tu foco
+}
+
+local function CastLeft(unit)
+    local name, _, _, _, _, endTime = UnitCastingInfo(unit)
+    if not name then name, _, _, _, _, endTime = UnitChannelInfo(unit) end
+    if name and endTime then return name, endTime / 1000 - GetTime() end
+end
+
+local function HookCastBar(barName, defUnit, mine)
+    local bar = _G[barName]
+    local text = _G[barName .. "Text"]
+    if not bar or not text or bar.addelineCast then return end
+    bar.addelineCast = true
+    bar:HookScript("OnUpdate", function(self)
+        if not DB or not DB.castbar or (not mine and not DB.castOthers) then return end
+        local name, left = CastLeft(self.unit or defUnit)
+        if not name or left < 0 then return end   -- deja "Interrumpido", "Fallido", etc.
+        local t = left >= 10 and ("%d"):format(left) or ("%.1f"):format(left)
+        text:SetText(name .. "  |cffffd100" .. t .. "|r")
+    end)
+end
+
+for _, b in ipairs(CAST_BARS) do HookCastBar(b[1], b[2], b[3]) end
 
 ------------------------------------------------------------------------
 -- Carga y comandos: /tiempos
@@ -143,8 +236,16 @@ SlashCmdList.ADDELINETIEMPOS = function(msg)
     elseif cmd == "minimo" and n and n >= 0 and n <= 30 then
         DB.minDuration = n
         Print(("solo recargas de %.1f s o más"):format(DB.minDuration))
+    elseif cmd == "casteo" then
+        DB.castbar = not DB.castbar
+        Print("segundos en la barra de casteo " .. (DB.castbar and "|cff33ff33on|r" or "|cffff3333off|r"))
+    elseif cmd == "casteootros" then
+        DB.castOthers = not DB.castOthers
+        Print("segundos en la barra de casteo del objetivo y del foco " .. (DB.castOthers and "|cff33ff33on|r" or "|cffff3333off|r"))
     else
         Print("comandos:")
+        Print("  /tiempos casteo - segundos en tu barra de casteo (" .. (DB.castbar and "on" or "off") .. ")")
+        Print("  /tiempos casteootros - también en la del objetivo y el foco (" .. (DB.castOthers and "on" or "off") .. ")")
         Print(("  /tiempos letra <0.2-0.8> - tamaño de los números (actual %.2f)"):format(DB.scale))
         Print(("  /tiempos minimo <seg> - ignorar recargas más cortas (actual %.1f)"):format(DB.minDuration))
     end

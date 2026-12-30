@@ -1,8 +1,8 @@
 ## Interface: 40300
 ## Title: |cffcc66ff<Addeline>|r Marca Sanadores
-## Notes: Circulo verde sobre los sanadores enemigos y rombo azul sobre los aliados; el aviso del chat dice si el enemigo estuvo desde el inicio o entro despues (/sanadores). Creado por Addeline - Shaman Draenei Alianza - WhatsApp +57 320 941 5494
+## Notes: Circulo verde sobre los sanadores enemigos y rombo azul sobre los aliados; el aviso del chat dice si el enemigo estuvo desde el inicio o entro despues, y lista de sanadores (nombre y clase) junto al minimapa (/sanadores); los que salen de la BG pasan al final como "se fue". Creado por Addeline - Shaman Draenei Alianza - WhatsApp +57 320 941 5494
 ## Author: Camilo Andres Serrano Sanchez (Addeline) - WhatsApp +57 320 941 5494
-## Version: 2.2
+## Version: 2.4
 ## Dependencies: Addeline
 ## SavedVariables: AddelineSanadoresDB
 

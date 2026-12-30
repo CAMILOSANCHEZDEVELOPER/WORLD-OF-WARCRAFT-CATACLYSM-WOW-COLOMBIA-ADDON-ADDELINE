@@ -51,7 +51,18 @@ local function Known(n)
     return n and n ~= "" and n ~= UNKNOWN and n ~= UNKNOWNOBJECT
 end
 
-local function ResetAll()
+-- los ultimos 5 borrados se guardan para poder recuperarlos (mientras el juego este abierto)
+local MAX_UNDO = 5
+local history = {}   -- [1] = el borrado mas reciente
+
+local function SaveToHistory()
+    if not data or not next(data.players) then return end
+    table.insert(history, 1, { data = data, time = date("%H:%M"), zone = GetRealZoneText() or "" })
+    while #history > MAX_UNDO do table.remove(history) end
+end
+
+local function ResetAll(keepCopy)
+    if keepCopy then SaveToHistory() end
     data = { players = {}, start = GetTime() }
     dirty = true
 end
@@ -277,7 +288,7 @@ end
 StaticPopupDialogs["ADDELINE_MEDIDOR_RESET"] = {
     text = "¿Reiniciar todos los datos de Addeline Recount?",
     button1 = "Reiniciar", button2 = "Cancelar",
-    OnAccept = function() ResetAll(); Refresh(); Print("datos reiniciados") end,
+    OnAccept = function() ResetAll(true); Refresh(); Print("datos reiniciados (puedes recuperarlos con el botón de flecha)") end,
     timeout = 0, whileDead = 1, hideOnEscape = 1,
 }
 
@@ -351,6 +362,47 @@ IconButton("Interface\\AddOns\\Addeline\\media\\reset",
     "|cffff6666Reiniciar datos|r\nBorra todo y empieza a contar de cero",
     function() StaticPopup_Show("ADDELINE_MEDIDOR_RESET") end)
 
+-- recuperar lo borrado: menu con los ultimos 5 borrados
+local function HistoryLabel(i, h)
+    local top, topV, n = nil, 0, 0
+    for guid, pl in pairs(h.data.players) do
+        n = n + 1
+        if pl.dmg > topV then top, topV = guid, pl.dmg end
+    end
+    local best = top and ("  |cffffd100" .. ShortName(NameOf(top)) .. "|r " .. Short(topV)) or ""
+    return ("%d. %s  %s  (%d)%s"):format(i, h.time, h.zone, n, best)
+end
+
+local function Restore(i)
+    local h = history[i]
+    if not h then Print("no hay ese borrado para recuperar") return end
+    table.remove(history, i)
+    SaveToHistory()   -- lo que habia en la ventana tampoco se pierde
+    while #history > MAX_UNDO do table.remove(history) end
+    data = h.data
+    dirty = true
+    Refresh()
+    Print(("recuperado: %s %s"):format(h.time, h.zone))
+end
+
+local function ShowHistoryMenu()
+    local list = { { text = "Recuperar lo borrado", isTitle = true, notCheckable = true } }
+    if #history == 0 then
+        list[#list + 1] = { text = "|cff888888(no hay nada borrado todavía)|r", disabled = true, notCheckable = true }
+    else
+        for i, h in ipairs(history) do
+            local idx = i
+            list[#list + 1] = { text = HistoryLabel(i, h), notCheckable = true, func = function() Restore(idx) end }
+        end
+    end
+    list[#list + 1] = { text = "Cancelar", notCheckable = true, func = function() CloseDropDownMenus() end }
+    EasyMenu(list, menu, "cursor", 0, 0, "MENU")
+end
+
+IconButton("Interface\\Buttons\\UI-RotationLeft-Button-Up",
+    "|cff66b3ffRecuperar lo borrado|r\nElige uno de los últimos 5 borrados para traerlo de vuelta",
+    function() ShowHistoryMenu() end, 18)
+
 IconButton("Interface\\ChatFrame\\UI-ChatIcon-Chat-Up",
     "|cff66ff66Compartir en el chat|r\nClic: top 10 al chat de la BG / banda / grupo\nClic derecho: elegir canal",
     function(self, btn)
@@ -364,6 +416,10 @@ IconButton("Interface\\ChatFrame\\UI-ChatIcon-Chat-Up",
             Report()
         end
     end, 18)
+
+IconButton("Interface\\Icons\\INV_Misc_Note_01",
+    "|cffcc99ffMensajes programados|r\nEscribe un mensaje y mándalo a La Fonda, General,\nHermandad, Grupo, Banda, Gritar... ya o cada N minutos",
+    function() if AddelineComunicar then AddelineComunicar.Toggle() end end, 16)
 
 IconButton("Interface\\Buttons\\UI-SpellbookIcon-NextPage-Up", "Modo siguiente",
     function() DB.mode = DB.mode % #MODES + 1; Refresh() end, 20)
@@ -398,6 +454,74 @@ titleBtn:SetScript("OnEnter", function(self)
     GameTooltip:Show()
 end)
 titleBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+-- cuenta regresiva del proximo mensaje programado, al lado del titulo:
+-- una pastilla pequena con un punto de color y los segundos que faltan
+local badge = CreateFrame("Button", nil, header)
+badge:SetHeight(14)
+badge:SetPoint("LEFT", arrow, "RIGHT", 6, 1)
+badge:SetFrameLevel(titleBtn:GetFrameLevel() + 3)
+badge:SetBackdrop({
+    bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8",
+    edgeSize = 1, insets = { left = 1, right = 1, top = 1, bottom = 1 },
+})
+badge:SetBackdropColor(0.07, 0.03, 0.12, 0.95)
+badge:SetBackdropBorderColor(0.62, 0.38, 0.95, 0.85)
+local badgeDot = badge:CreateTexture(nil, "OVERLAY")
+badgeDot:SetTexture("Interface\\Buttons\\WHITE8X8")
+badgeDot:SetSize(5, 5)
+badgeDot:SetPoint("LEFT", 5, 0)
+local badgeFS = badge:CreateFontString(nil, "OVERLAY")
+badgeFS:SetFont("Fonts\\ARIALN.TTF", 10, "OUTLINE")
+badgeFS:SetPoint("LEFT", badgeDot, "RIGHT", 4, 0)
+badge:Hide()
+badge:SetScript("OnClick", function() if AddelineComunicar then AddelineComunicar.Toggle() end end)
+badge:SetScript("OnEnter", function(self)
+    local C = AddelineComunicar
+    local rem, chans, text, every = C and C.Next()
+    if not rem then return end
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    GameTooltip:AddLine("Próximo mensaje programado", 0.8, 0.6, 1)
+    GameTooltip:AddLine(chans .. "  |cff999999(cada " .. every .. ")|r", 1, 0.82, 0)
+    GameTooltip:AddLine(text, 1, 1, 1, true)
+    GameTooltip:AddLine("Clic: abrir los mensajes", 0.6, 0.6, 0.6)
+    GameTooltip:Show()
+end)
+badge:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+local function BadgeTime(rem)
+    rem = floor(rem)
+    if rem < 60 then return rem .. "s" end
+    if rem < 3600 then return ("%d:%02d"):format(floor(rem / 60), rem % 60) end
+    return ("%dh%02d"):format(floor(rem / 3600), floor(rem % 3600 / 60))
+end
+
+local badgeAcc = 0
+local badgeTicker = CreateFrame("Frame")
+badgeTicker:SetScript("OnUpdate", function(self, e)
+    badgeAcc = badgeAcc + e
+    if badgeAcc < 0.2 then return end
+    badgeAcc = 0
+    local C = AddelineComunicar
+    local rem = C and C.Next and C.Next()
+    if not rem or not f:IsShown() then badge:Hide() return end
+    badgeFS:SetText(BadgeTime(rem))
+    badge:SetWidth(badgeFS:GetStringWidth() + 16)
+    if rem <= 10 then
+        -- ultimos 10 s: amarillo y el punto parpadea
+        badgeFS:SetTextColor(1, 0.82, 0.2)
+        badgeDot:SetVertexColor(1, 0.82, 0.2)
+        badgeDot:SetAlpha((GetTime() % 1 < 0.5) and 1 or 0.25)
+    else
+        badgeFS:SetTextColor(0.85, 1, 0.85)
+        badgeDot:SetVertexColor(0.25, 1, 0.45)
+        badgeDot:SetAlpha(1)
+    end
+    badge:Show()
+    -- si la ventana es angosta y choca con los botones, se esconde
+    local r, l = badge:GetRight(), lastBtn:GetLeft()
+    if r and l and r > l - 2 then badge:Hide() end
+end)
 
 -- agarradera para cambiar tamano
 local grip = CreateFrame("Button", nil, f)
@@ -560,7 +684,7 @@ askText:SetText("Nueva BG: ¿reiniciar los datos?")
 local yes = CreateFrame("Button", nil, ask, "UIPanelButtonTemplate")
 yes:SetSize(100, 20); yes:SetPoint("BOTTOMLEFT", 10, 7)
 yes:SetText("Reiniciar")
-yes:SetScript("OnClick", function() ResetAll(); Refresh(); ask:Hide(); Print("datos reiniciados") end)
+yes:SetScript("OnClick", function() ResetAll(true); Refresh(); ask:Hide(); Print("datos reiniciados (puedes recuperarlos con el botón de flecha)") end)
 local no = CreateFrame("Button", nil, ask, "UIPanelButtonTemplate")
 no:SetSize(100, 20); no:SetPoint("BOTTOMRIGHT", -10, 7)
 no:SetText("Mantener")
@@ -618,17 +742,29 @@ SlashCmdList.ADDELINEMEDIDOR = function(msg)
         if DB.shown then f:Show(); Refresh() else f:Hide() end
     elseif cmd == "reset" or cmd == "reiniciar" then
         StaticPopup_Show("ADDELINE_MEDIDOR_RESET")
+    elseif cmd:match("^recuperar") then
+        local n = tonumber(cmd:match("(%d+)"))
+        if n then Restore(n)
+        elseif #history == 0 then Print("no hay nada borrado todavía")
+        else
+            Print("borrados guardados (escribe |cffffd100/adelinerecount recuperar N|r):")
+            for i, h in ipairs(history) do Print("  " .. HistoryLabel(i, h)) end
+        end
     elseif cmd == "bloquear" then
         DB.locked = not DB.locked; Print("ventana bloqueada " .. OnOff(DB.locked))
     elseif cmd == "preguntar" then
         DB.askReset = not DB.askReset; Print("preguntar si reiniciar al entrar a BG " .. OnOff(DB.askReset))
     elseif cmd == "compartir" then
         Report()
+    elseif cmd == "mensajes" then
+        if AddelineComunicar then AddelineComunicar.Toggle() end
     else
         Print("comandos:")
         Print("  /adelinerecount - abrir / cerrar la ventana")
         Print("  /adelinerecount reiniciar - borrar los datos")
+        Print("  /adelinerecount recuperar - ver / traer de vuelta los últimos 5 borrados")
         Print("  /adelinerecount compartir - top 10 al chat")
+        Print("  /mensajes - mensajes programados a La Fonda, General, Hermandad... (/mensajes parar)")
         Print("  /adelinerecount bloquear - fijar la ventana (" .. (DB.locked and "on" or "off") .. ")")
         Print("  /adelinerecount preguntar - preguntar al entrar a BG (" .. (DB.askReset and "on" or "off") .. ")")
     end

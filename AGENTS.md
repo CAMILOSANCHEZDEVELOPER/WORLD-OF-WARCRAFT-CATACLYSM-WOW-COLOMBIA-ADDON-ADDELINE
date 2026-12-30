@@ -2,6 +2,13 @@
 
 Este repositorio contiene addons para **World of Warcraft 4.3.4 (Cataclysm, Interface 40300)** del servidor **WoW Colombia**. Tu tarea es instalarlos en la carpeta del juego del usuario y dejarlos funcionando.
 
+## Antes de empezar: ¿qué juego es?
+
+- **WoW Colombia u otro cliente 4.3.4:** sigue los pasos de abajo.
+- **WoW Forever** (carpeta `World of Warcraft\_forever_`, cliente 1.60.1): **no instales `AddOns/` ahí**, no funciona sin adaptar el código. Díselo al usuario y, si quiere la adaptación, sigue [WOW-FOREVER.md](WOW-FOREVER.md).
+
+La versión se ve en las propiedades de `Wow.exe` (`(Get-Item Wow.exe).VersionInfo.FileVersion`): debe ser 4.3.4.
+
 ## Qué instalar
 
 Todas las carpetas dentro de `AddOns/` de este repositorio:
@@ -15,6 +22,8 @@ AddOns/Addeline_Sanadores
 AddOns/Addeline_Tiempos
 AddOns/Addeline_BGInfo
 AddOns/Addeline_Recount
+AddOns/Addeline_Hora
+AddOns/Addeline_Copiar
 ```
 
 ## Pasos
@@ -33,9 +42,9 @@ AddOns/Addeline_Recount
    - `<juego>\Interface\AddOns\Addeline_<Nombre>\Addeline_<Nombre>.toc` para cada módulo
    - Cada `.toc` debe empezar con `## Interface: 40300`.
 5. **Decirle al usuario:**
-   - Abrir el WoW (si estaba abierto, cerrarlo y abrirlo; `/reload` no carga imágenes nuevas).
+   - Abrir el WoW (si estaba abierto, cerrarlo y abrirlo; `/reload` no carga addons ni imágenes nuevas).
    - En la pantalla de personajes → **Accesorios**: activar `<Addeline> PvP - Núcleo` y los módulos `<Addeline> ...` que quiera.
-   - Dentro del juego, `/addeline` muestra qué partes están activas. Cada comando (`/brt`, `/qmm`, `/muertes`, `/sanadores`, `/tiempos`, `/bgi`, `/adelinerecount`) escrito solo muestra sus opciones.
+   - Dentro del juego, `/addeline` muestra qué partes están activas. `/brt`, `/qmm`, `/muertes`, `/sanadores`, `/tiempos`, `/bgi` y `/hora` escritos solos muestran sus opciones; `/adelinerecount`, `/mensajes` y `/copiar` abren su ventana.
 
 ## Reglas de seguridad (obligatorias)
 

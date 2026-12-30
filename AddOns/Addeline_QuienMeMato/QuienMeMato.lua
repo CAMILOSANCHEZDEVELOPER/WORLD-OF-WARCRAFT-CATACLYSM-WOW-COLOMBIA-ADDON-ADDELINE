@@ -286,7 +286,7 @@ SLASH_ADDELINEQMM2 = "/quienmemato"
 SlashCmdList.ADDELINEQMM = function(msg)
     local cmd = strlower(msg or "")
     if cmd == "test" then
-        ShowBanner("Te mató |cff69ccf0Piploz|r (Mago)",
+        ShowBanner("Te mató |cff69ccf0Magote|r (Mago)",
                    "con |cffffd100Explosión de Pirofrío|r  ·  45.231 de daño  ·  |cffff3333¡CRÍTICO!|r")
     elseif cmd == "mover" then
         DB.locked = not DB.locked; ApplySettings()

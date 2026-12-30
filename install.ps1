@@ -18,6 +18,12 @@ function Test-WowFolder([string]$p) {
     return ($p -and (Test-Path (Join-Path $p "Wow.exe")))
 }
 
+# version del cliente, ej. "4.3.4" (WoW Colombia) o "1.60.1" (WoW Forever)
+function Get-WowVersion([string]$p) {
+    $v = (Get-Item (Join-Path $p "Wow.exe")).VersionInfo.FileVersion
+    return (("$v" -split "[,. ]+") | Select-Object -First 3) -join "."
+}
+
 if (-not $WowPath) {
     Write-Host "Buscando la carpeta de WoW (la que tiene Wow.exe)..."
     $roots = @(
@@ -33,9 +39,10 @@ if (-not $WowPath) {
                 ForEach-Object { $_.DirectoryName }
         } catch { }
     }
-    $found = $found | Select-Object -Unique
+    # solo clientes 4.3.4: en otros (WoW Forever, etc.) estos addons no funcionan
+    $found = @($found | Select-Object -Unique | Where-Object { (Get-WowVersion $_) -eq "4.3.4" })
     if ($found.Count -eq 0) {
-        Write-Host "No encontre Wow.exe. Ejecuta de nuevo con -WowPath ""C:\Ruta\a\WOW COLOMBIA""" -ForegroundColor Yellow
+        Write-Host "No encontre un WoW 4.3.4. Ejecuta de nuevo con -WowPath ""C:\Ruta\a\WOW COLOMBIA""" -ForegroundColor Yellow
         exit 1
     }
     $pref = $found | Where-Object { $_ -match "COLOMBIA" }
@@ -51,6 +58,13 @@ if (-not $WowPath) {
 
 if (-not (Test-WowFolder $WowPath)) {
     Write-Host "La carpeta '$WowPath' no tiene Wow.exe." -ForegroundColor Red
+    exit 1
+}
+
+$ver = Get-WowVersion $WowPath
+if ($ver -ne "4.3.4") {
+    Write-Host "Ese cliente es $ver y estos addons son para 4.3.4: no se instalo nada." -ForegroundColor Red
+    Write-Host "Si es WoW Forever, lee WOW-FOREVER.md."
     exit 1
 }
 

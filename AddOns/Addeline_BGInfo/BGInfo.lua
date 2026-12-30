@@ -1,5 +1,5 @@
 --[[
-  Addeline Info de BG  v2.3  -  by Camilo Andres Serrano Sanchez (Addeline)
+  Addeline Info de BG  v2.4  -  by Camilo Andres Serrano Sanchez (Addeline)
 
   Cuando sale el aviso de "entrar al campo de batalla" muestra a que mapa vas
   y un temporizador con TODO el tiempo para entrar.
@@ -101,9 +101,20 @@ local function RefreshGroup()
     end
 end
 
+-- registro de la ultima invitacion (/bgi ultimo) para revisar que paso
+local inviteLog = {}
+local logStart = 0
+local function Log(msg)
+    if #inviteLog < 60 then
+        inviteLog[#inviteLog + 1] = ("+%ds %s"):format(math.floor(GetTime() - logStart), msg)
+    end
+end
+
 local function NoteMember(name, zone, src)
     name = CleanName(name)
     if name and (group[name] or inviteSet[name]) and zone and zone ~= "" then
+        local old = memberZone[name]
+        if next(inviteSet) and (not old or old.zone ~= zone) then Log(("%s está en %s (%s)"):format(name, zone, src)) end
         memberZone[name] = { zone = zone, t = GetTime(), src = src }
     end
 end
@@ -135,12 +146,19 @@ local function Enqueue(q, zone, name) queue[#queue + 1] = { q = q, zone = zone, 
 
 -- programa una ronda de consultas si no hay nada pendiente
 -- withGroup: primero preguntar por tus companeros de grupo (en que zona estan)
+local nameTurn = 0
 local function ScheduleRound(withGroup)
     if pending or #queue > 0 then return end
-    if withGroup and (GetNumRaidMembers and GetNumRaidMembers() or 0) == 0 then
-        local n = 0
-        for name in pairs(group) do
-            if n < 4 then Enqueue('n-"' .. name .. '"', nil, name); n = n + 1 end
+    if withGroup then
+        -- companeros del momento del aviso (aunque hayan salido del grupo al entrar),
+        -- por turnos, hasta 4 por ronda
+        local names = {}
+        for name in pairs(inviteSet) do names[#names + 1] = name end
+        table.sort(names)
+        for k = 1, math.min(4, #names) do
+            nameTurn = nameTurn + 1
+            local name = names[(nameTurn - 1) % #names + 1]
+            Enqueue('n-"' .. name .. '"', nil, name)
         end
     end
     if truncated then
@@ -155,7 +173,8 @@ local function SendNext(now)
         if now - pending.sent > 8 then pending = nil; RestoreWho() end   -- sin respuesta
         return
     end
-    if #queue == 0 or now - lastSend < DB.whoGap then return end
+    -- preguntar por un companero va mas rapido (es lo que da el mapa seguro)
+    if #queue == 0 or now - lastSend < (queue[1].name and 2 or DB.whoGap) then return end
     if FriendsFrame and FriendsFrame:IsShown() then return end   -- no molestar si tienes Social abierto
     pending = table.remove(queue, 1)
     pending.sent, lastSend = now, now
@@ -176,6 +195,9 @@ local function OnWhoList()
         NoteMember(name, zone, "quien")
     end
     if item.name then
+        local found = false
+        for i = 1, n do if CleanName((GetWhoInfo(i))) == item.name then found = true end end
+        if not found then Log(item.name .. ": no sale en la lista Quién") end
         return
     elseif item.zone then
         local tot, mine = 0, 0
@@ -237,6 +259,7 @@ local function Predict(a)
         local back = (totalOpen > 0) and (open[m] or 0) / totalOpen or 0
         local new = ((DB.history[m] or 0) + 1) / hsum
         local score = pBack * back + pNew * new
+        if a and a.hint and a.hint.map == m then score = score * 3 end
         local L = live[m]
         local base = a and a.baseline and a.baseline[m]
         local b = base and base.total or 0
@@ -423,6 +446,13 @@ local function UpdateMapText(a)
     else
         why = "Partida nueva: esperando a que alguien entre..."
     end
+    if a.hint and a.hint.map == top.map then
+        why = ("%s (de tu grupo) está en ese mapa, pero ya estaba antes"):format(a.hint.who)
+    elseif a.members and next(a.members) then
+        local c = 0
+        for _ in pairs(a.members) do c = c + 1 end
+        why = why .. (" |cff999999· vigilando a %d de tu grupo|r"):format(c)
+    end
     if pending then why = why .. " |cff999999*|r" end
     sigText:SetText(why)
 end
@@ -469,7 +499,7 @@ local function NewInvite(index, mapName, teamSize, total)
         a.baseline = CopyLive()
         a.baseT = now
     end
-    -- donde estaba cada companero ANTES del aviso (para no confundir otra BG suya)
+    -- tu grupo en el momento del aviso
     RefreshGroup()
     a.preZone = {}
     local g = {}
@@ -482,20 +512,42 @@ local function NewInvite(index, mapName, teamSize, total)
         local mz = memberZone[name]
         if mz and now - mz.t < 120 then a.preZone[name] = mz.zone end
     end
-    if index ~= 0 then lastInvite = { t = now, group = g } end
+    if index ~= 0 then
+        lastInvite = { t = now, group = g }
+        wipe(inviteLog); logStart = now
+        Log(("aviso de BG. Tu grupo: %s"):format(#g > 0 and table.concat(g, ", ") or "(sin grupo)"))
+    end
     return a
 end
 
--- un companero de grupo aparece en una BG despues del aviso = ese es tu mapa
+-- un companero de grupo aparece en una BG despues del aviso = ese es tu mapa.
+-- Si varios dicen cosas distintas gana el mapa con mas companeros; uno que ya
+-- estaba en ese mismo mapa antes del aviso (p.ej. venian de esa BG) cuenta menos.
 local function CheckKnown(a)
     if a.known or a.teamSize > 0 or not a.members then return end
+    local votes, who, src = {}, {}, {}
     for name in pairs(a.members) do
         local mz = memberZone[name]
-        if mz and bgSet[mz.zone] and mz.t >= a.startedAt - 1 and a.preZone[name] ~= mz.zone then
-            a.known = { map = mz.zone, who = name, src = mz.src }
-            if DB.sound then PlaySound("ReadyCheck") end
-            return
+        if mz and bgSet[mz.zone] and mz.t >= a.startedAt - 1 then
+            local w = (a.preZone[name] == mz.zone) and 0.5 or 1
+            if mz.src == "addon" then w = w + 1 end   -- su addon lo dice al entrar: seguro
+            votes[mz.zone] = (votes[mz.zone] or 0) + w
+            who[mz.zone] = who[mz.zone] or name
+            src[mz.zone] = src[mz.zone] or mz.src
         end
+    end
+    local best, bv = nil, 0
+    for m, v in pairs(votes) do if v > bv then best, bv = m, v end end
+    if best and bv < 1 then
+        -- solo alguien que ya estaba en ese mapa antes del aviso: pista, no certeza
+        if not a.hint or a.hint.map ~= best then
+            a.hint = { map = best, who = who[best] }
+            Log(("pista (no seguro): %s sigue/esta en %s"):format(who[best], best))
+        end
+    elseif best then
+        a.known = { map = best, who = who[best], src = src[best] }
+        Log(("CONFIRMADO: %s (por %s, %s)"):format(best, who[best], src[best]))
+        if DB.sound then PlaySound("ReadyCheck") end
     end
 end
 
@@ -592,6 +644,7 @@ local function Learn()
         end
         lastInvite = nil
     end
+    if #inviteLog > 0 and GetTime() - logStart < 300 then Log("entraste a: " .. zone) end
     DB.history[zone] = (DB.history[zone] or 0) + 1
     if lastPrediction and GetTime() - lastPrediction.t < 300 then
         DB.stats.total = DB.stats.total + 1
@@ -655,6 +708,10 @@ SlashCmdList.ADDELINEBGI = function(msg)
             end
         end
         if truncated then Print("|cffffd100la lista Quién se corta en 50: se consulta mapa por mapa|r") end
+    elseif cmd == "ultimo" or cmd == "último" then
+        if #inviteLog == 0 then Print("todavía no ha salido ninguna BG en esta sesión") return end
+        Print("qué vio el addon en el último aviso de BG:")
+        for _, l in ipairs(inviteLog) do Print("  " .. l) end
     elseif cmd == "stats" then
         local s = DB.stats
         Print(("aciertos: %d de %d%s"):format(s.hits, s.total,
@@ -678,6 +735,7 @@ SlashCmdList.ADDELINEBGI = function(msg)
         Print("  /bgi test - ventana de prueba con datos reales   (/bgi stop para cerrarla)")
         Print("  /bgi quien - jugadores en cada BG ahora (de tu facción / total)")
         Print("  /bgi stats - aciertos y mapas que más te salen")
+        Print("  /bgi ultimo - qué vio el addon en el último aviso (tu grupo, mapas)")
         Print("  /bgi mover - mover / fijar la ventana    /bgi reset - volver a su lugar")
         Print("  /bgi sonido - avisos sonoros (" .. (DB.sound and "on" or "off") .. ")")
         Print("  /bgi escanear - usar la lista Quién (" .. (DB.scan and "on" or "off") .. ")")

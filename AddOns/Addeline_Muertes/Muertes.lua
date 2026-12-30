@@ -36,9 +36,21 @@ local ICON_MAP = "Interface\\Icons\\INV_Misc_Map_01"
 local ICON_UNKNOWN = "Interface\\Icons\\INV_Misc_QuestionMark"
 local ROW_H = 20
 
+-- muertes sin asesino directo (caida, lava, ahogado...)
+local ENV = {
+    FALLING  = { "caída",   "Interface\\Icons\\Spell_Magic_FeatherFall" },
+    LAVA     = { "lava",    "Interface\\Icons\\Spell_Fire_Fire" },
+    FIRE     = { "fuego",   "Interface\\Icons\\Spell_Fire_Fire" },
+    DROWNING = { "ahogado", "Interface\\Icons\\Spell_Shadow_DemonBreath" },
+    SLIME    = { "ácido",   "Interface\\Icons\\Spell_Nature_Acid_01" },
+    FATIGUE  = { "fatiga",  ICON_UNKNOWN },
+}
+
 local playerGUID = UnitGUID("player")
 local playerName = UnitName("player")
 local lastHit = {}       -- [guid victima] = ultimo golpe recibido
+local lastPlayer = {}    -- [guid victima] = ultimo jugador (o mascota) que le pego
+local pending = {}       -- [nombre victima] = recuadro sin asesino; lo completa el marcador
 local recentNear = {}    -- [nombre victima] = momento (para no repetir con el marcador)
 local recentKillers = {} -- [nombre asesino] = momento (su golpe de gracia ya se mostro)
 local inPvP = false
@@ -58,7 +70,7 @@ local function ClassHex(class)
     return ("ff%02x%02x%02x"):format(c.r * 255, c.g * 255, c.b * 255)
 end
 
--- nombre corto de cada clase para ponerlo antes del jugador: [Mago] Piploz
+-- nombre corto de cada clase para ponerlo antes del jugador: [Mago] Magote
 local CLASS_TAG = {
     WARRIOR = "Guerrero", PALADIN = "Paladín", HUNTER = "Cazador", ROGUE = "Pícaro",
     PRIEST = "Sacerdote", DEATHKNIGHT = "DK", SHAMAN = "Chamán", MAGE = "Mago",
@@ -76,6 +88,13 @@ end
 local function ClassOfGUID(guid)
     local ok, _, eng = pcall(GetPlayerInfoByGUID, guid)
     return ok and eng or nil
+end
+
+-- a veces el registro de combate trae el GUID del atacante pero no su nombre
+local function NameOfGUID(guid)
+    if not guid or guid == "" then return end
+    local ok, _, eng, _, _, _, name = pcall(GetPlayerInfoByGUID, guid)
+    if ok and name and name ~= "" then return name, eng end
 end
 
 ------------------------------------------------------------------------
@@ -149,29 +168,38 @@ local function Layout()
     end
 end
 
--- k = { killer, killerClass, victim, victimClass, icon, amount, crit, mine, enemyDied, far }
-local function AddRow(k)
-    local r = NewRow()
-    if k.mine then
+local function Resize(r)
+    r:SetWidth(4 + 14 + 4 + r.killer:GetStringWidth() + 5 + 16 + 5 + r.victim:GetStringWidth()
+               + 5 + r.extra:GetStringWidth() + 6)
+end
+
+local function SetKiller(r, killer, class, mine)
+    if mine then
         r.killer:SetText("|cffffd100TÚ|r")
-    elseif k.killer then
-        r.killer:SetText(Who(k.killer, k.killerClass))
+        r:SetBackdropBorderColor(1, 0.82, 0, 1)
+    elseif killer then
+        r.killer:SetText(Who(killer, class))
     else
         r.killer:SetText("|cff999999?|r")
     end
+end
+
+-- k = { killer, killerClass, victim, victimClass, icon, amount, crit, mine, enemyDied, far, note }
+local function AddRow(k)
+    local r = NewRow()
+    if k.mine then r:SetBackdropBorderColor(1, 0.82, 0, 1)
+    elseif k.enemyDied then r:SetBackdropBorderColor(0.2, 0.9, 0.3, 0.9)
+    else r:SetBackdropBorderColor(1, 0.25, 0.25, 0.9) end
+    SetKiller(r, k.killer, k.killerClass, k.mine)
     r.victim:SetText(Who(k.victim, k.victimClass))
     r.icon:SetTexture(k.icon or ICON_UNKNOWN)
     local extra = ""
     if k.amount then extra = "|cffaaaaaa" .. Short(k.amount) .. "|r" end
     if k.crit then extra = extra .. "|cffff3333!|r" end
     if k.far then extra = "|cff999999lejos|r" end
+    if k.note then extra = extra .. " |cff999999" .. k.note .. "|r" end
     r.extra:SetText(extra)
-    if k.mine then r:SetBackdropBorderColor(1, 0.82, 0, 1)
-    elseif k.enemyDied then r:SetBackdropBorderColor(0.2, 0.9, 0.3, 0.9)
-    else r:SetBackdropBorderColor(1, 0.25, 0.25, 0.9) end
-    local w = 4 + 14 + 4 + r.killer:GetStringWidth() + 5 + 16 + 5 + r.victim:GetStringWidth()
-              + 5 + r.extra:GetStringWidth() + 6
-    r:SetWidth(w)
+    Resize(r)
     r.born = GetTime()
     r:SetAlpha(1)
     r:Show()
@@ -186,6 +214,7 @@ local function AddRow(k)
         local verb = k.mine and "|cffffd100mataste a|r" or (k.enemyDied and "|cff33ff33mató a|r" or "|cffff4444mató a|r")
         DEFAULT_CHAT_FRAME:AddMessage(("|T%s:13|t %s %s %s"):format(SKULL, r.killer:GetText(), verb, r.victim:GetText()))
     end
+    return r
 end
 
 local fader = CreateFrame("Frame")
@@ -213,7 +242,7 @@ local function OnCLEU(...)
     local _, ev, _, sG, sN, sF, _, dG, dN, dF = ...
     if not dF or band(dF, TYPE_PLAYER) == 0 then return end
 
-    local amount, overkill, icon, crit
+    local amount, overkill, icon, crit, env
     if ev == "SWING_DAMAGE" then
         local a, o, _, _, _, _, c = select(12, ...)
         amount, overkill, icon, crit = a, o, ICON_MELEE, c
@@ -222,8 +251,9 @@ local function OnCLEU(...)
         amount, overkill, crit = a, o, c
         icon = id and select(3, GetSpellInfo(id)) or ICON_UNKNOWN
     elseif ev == "ENVIRONMENTAL_DAMAGE" then
-        local _, a, o = select(12, ...)
-        amount, overkill, icon = a, o, ICON_UNKNOWN
+        local t, a, o = select(12, ...)
+        local e = ENV[t]
+        amount, overkill, icon, env = a, o, e and e[2] or ICON_UNKNOWN, e and e[1] or "entorno"
     end
     if amount then
         local prev = lastHit[dG]
@@ -231,30 +261,53 @@ local function OnCLEU(...)
         -- el golpe con exceso de dano (overkill) es el final; otro golpe no lo pisa
         if not (prev and prev.overkill and prev.overkill > 0 and now - prev.t < 1) then
             lastHit[dG] = { t = now, sG = sG, sN = sN, sF = sF or 0, icon = icon,
-                            amount = amount, overkill = overkill, crit = crit }
+                            amount = amount, overkill = overkill, crit = crit, env = env }
+        end
+        -- el ultimo jugador que le pego: sirve si muere por caida, lava, etc.
+        if sG and sG ~= dG and sF and band(sF, TYPE_PLAYER + TYPE_PETLIKE) > 0 then
+            lastPlayer[dG] = { t = now, sG = sG, sN = sN, sF = sF }
         end
         return
     end
 
     if ev == "UNIT_DIED" then
-        local h = lastHit[dG]
-        lastHit[dG] = nil
+        local h, lp = lastHit[dG], lastPlayer[dG]
+        lastHit[dG], lastPlayer[dG] = nil, nil
         if DB.onlyPvP and not inPvP then return end
         local enemyDied = band(dF, HOSTILE) > 0
         if DB.onlyEnemies and not enemyDied then return end
-        recentNear[StripName(dN)] = GetTime()
-        if h and h.sN then recentKillers[StripName(h.sN)] = GetTime() end
+        local now = GetTime()
+        recentNear[StripName(dN)] = now
         local k = { victim = dN, victimClass = ClassOfGUID(dG), enemyDied = enemyDied }
-        if h and GetTime() - h.t <= 5 then
-            k.icon, k.amount, k.crit = h.icon, h.amount, h.crit
-            k.mine = (h.sG == playerGUID)
-            if h.sN then
-                k.killer = h.sN
-                if band(h.sF, TYPE_PLAYER) > 0 then k.killerClass = ClassOfGUID(h.sG)
-                elseif band(h.sF, TYPE_PETLIKE) > 0 then k.killer = StripName(h.sN) .. " (mascota)" end
+        if h and now - h.t <= 5 then
+            k.icon, k.amount, k.crit, k.note = h.icon, h.amount, h.crit, h.env
+            local name, class = h.sN, nil
+            if not name and not h.env then name, class = NameOfGUID(h.sG) end
+            if name and not h.env then
+                k.mine = (h.sG == playerGUID)
+                k.killer = name
+                if band(h.sF, TYPE_PLAYER) > 0 then k.killerClass = class or ClassOfGUID(h.sG)
+                elseif band(h.sF, TYPE_PETLIKE) > 0 then k.killer = StripName(name) .. " (mascota)" end
             end
         end
-        AddRow(k)
+        -- sin asesino directo: el ultimo jugador que le pego en los ultimos 10 s
+        if not k.killer and lp and now - lp.t <= 10 then
+            local name, class = lp.sN, nil
+            if not name then name, class = NameOfGUID(lp.sG) end
+            if name then
+                k.mine = (lp.sG == playerGUID)
+                k.killer = name
+                if band(lp.sF, TYPE_PLAYER) > 0 then k.killerClass = class or ClassOfGUID(lp.sG)
+                else k.killer = StripName(name) .. " (mascota)" end
+                if not k.note then k.note = "último golpe" end
+            end
+        end
+        if k.killer then recentKillers[StripName(k.killer)] = now end
+        local r = AddRow(k)
+        -- aun sin asesino: el marcador de la BG dira quien sumo el golpe de gracia
+        if not k.killer and inPvP then
+            pending[StripName(dN)] = { r = r, born = r.born, t = now }
+        end
     end
 end
 
@@ -284,6 +337,37 @@ local function ScanScore()
         end
     end
     seeded = true
+
+    -- si en este intervalo solo un rival hizo golpe de gracia, fue el
+    local function OnlyKiller(faction)
+        local cand, idx = nil, nil
+        for j, kv in ipairs(kbs) do
+            if kv.faction ~= faction then
+                if cand then return end
+                cand, idx = kv, j
+            end
+        end
+        return cand, idx
+    end
+
+    -- recuadros cercanos que quedaron con "?": completar con el marcador
+    for _, v in ipairs(deaths) do
+        local short = StripName(v.name)
+        local p = pending[short]
+        if p then
+            pending[short] = nil
+            local cand, idx = OnlyKiller(v.faction)
+            if cand and p.r.born == p.born and p.r:IsShown() then
+                SetKiller(p.r, cand.name, cand.class, StripName(cand.name) == playerName)
+                Resize(p.r)
+                table.remove(kbs, idx)
+            end
+        end
+    end
+    for name, p in pairs(pending) do
+        if now - p.t > 15 then pending[name] = nil end
+    end
+
     if DB.scope ~= "mapa" then return end
     for _, v in ipairs(deaths) do
         local short = StripName(v.name)
@@ -291,14 +375,7 @@ local function ScanScore()
         if not (near and now - near < 10) then
             local enemyDied = (myFaction ~= nil and v.faction ~= myFaction)
             if not (DB.onlyEnemies and not enemyDied) then
-                -- si en este intervalo solo un rival hizo golpe de gracia, fue el
-                local cand, idx = nil, nil
-                for j, kv in ipairs(kbs) do
-                    if kv.faction ~= v.faction then
-                        if cand then cand = false; break end
-                        cand, idx = kv, j
-                    end
-                end
+                local cand, idx = OnlyKiller(v.faction)
                 local k = { victim = v.name, victimClass = v.class, enemyDied = enemyDied, far = true, icon = ICON_MAP }
                 if cand then
                     k.killer, k.killerClass = cand.name, cand.class
@@ -338,7 +415,7 @@ ev:SetScript("OnEvent", function(self, event, ...)
         playerName = UnitName("player")
         local _, itype = IsInInstance()
         inPvP = (itype == "pvp" or itype == "arena")
-        wipe(lastHit); wipe(recentNear); wipe(recentKillers); wipe(prevScore)
+        wipe(lastHit); wipe(lastPlayer); wipe(pending); wipe(recentNear); wipe(recentKillers); wipe(prevScore)
         seeded = false
     end
 end)
@@ -352,14 +429,16 @@ SLASH_ADDELINEMUERTES1 = "/muertes"
 SlashCmdList.ADDELINEMUERTES = function(msg)
     local cmd, arg = strsplit(" ", strlower(msg or ""))
     if cmd == "test" then
-        AddRow({ killer = "Piploz", killerClass = "MAGE", victim = "Deathbolt", victimClass = "DEATHKNIGHT",
+        AddRow({ killer = "Magote", killerClass = "MAGE", victim = "Escarcha", victimClass = "DEATHKNIGHT",
                  icon = "Interface\\Icons\\Spell_Fire_FireBolt02", amount = 45200, crit = true, enemyDied = true })
-        AddRow({ killer = "Huntergama", killerClass = "HUNTER", victim = "Addeline", victimClass = "SHAMAN",
+        AddRow({ killer = "Flechita", killerClass = "HUNTER", victim = "Addeline", victimClass = "SHAMAN",
                  icon = "Interface\\Icons\\Ability_Hunter_SniperShot", amount = 38100, enemyDied = false })
-        AddRow({ mine = true, victim = "Rogueito", victimClass = "ROGUE",
+        AddRow({ mine = true, victim = "Sombrita", victimClass = "ROGUE",
                  icon = "Interface\\Icons\\Spell_Shaman_LavaBurst", amount = 41700, crit = true, enemyDied = true })
-        AddRow({ killer = "Neokoll", killerClass = "PRIEST", victim = "Brutalero", victimClass = "WARRIOR",
+        AddRow({ killer = "Luminoso", killerClass = "PRIEST", victim = "Hachazo", victimClass = "WARRIOR",
                  icon = ICON_MAP, far = true, enemyDied = true })
+        AddRow({ killer = "Magote", killerClass = "MAGE", victim = "Guerrerote", victimClass = "WARRIOR",
+                 icon = ENV.FALLING[2], amount = 100100, note = "caída", enemyDied = true })
     elseif cmd == "cerca" then
         DB.scope = "cerca"; Say("solo muertes cerca de ti (registro de combate)")
     elseif cmd == "mapa" then
