@@ -4,7 +4,7 @@ Paquete de addons PvP en **español** para el cliente **4.3.4 (Interface 40300)*
 
 > Creado por **Addeline** — Shaman Draenei, Alianza · WhatsApp **+57 320 941 5494**
 
-> ⚠️ **WoW Forever:** estos addons son para el cliente 4.3.4 y **todavía no funcionan en WoW Forever** (1.60.1). Qué se puede adaptar y cómo: [WOW-FOREVER.md](WOW-FOREVER.md).
+> **WoW Forever (1.60.1):** hay versión de **Núcleo**, **Hora en el chat** y **Copiar del chat** en la carpeta `AddOns-Forever/`. El resto todavía solo funciona en 4.3.4. Detalles: [WOW-FOREVER.md](WOW-FOREVER.md).
 
 ---
 
@@ -37,7 +37,7 @@ Novedades de cada versión: [CHANGELOG.md](CHANGELOG.md).
 
 Pégale esto a tu IA:
 
-> Clona `https://github.com/CAMILOSANCHEZDEVELOPER/WORLD-OF-WARCRAFT-CATACLYSM-WOW-COLOMBIA-ADDON-ADDELINE` y sigue las instrucciones de `AGENTS.md` para instalar los addons en mi carpeta de WoW Colombia.
+> Clona `https://github.com/CAMILOSANCHEZDEVELOPER/WORLD-OF-WARCRAFT-CATACLYSM-WOW-COLOMBIA-ADDON-ADDELINE` y sigue las instrucciones de `AGENTS.md` para instalar los addons en mi carpeta de WoW Colombia (o de WoW Forever).
 
 La IA encontrará tu carpeta del juego, copiará los addons y verificará que todo quede bien.
 
@@ -72,7 +72,8 @@ La IA encontrará tu carpeta del juego, copiará los addons y verificará que to
 - **Info de BG no adivina el mapa.** Usa la lista *Quién* (`/who`); si el servidor no muestra la zona de quienes están en BG, solo podrá dar el temporizador.
 - **Revive dice "??" en la primera muerte.** En la primera muerte de cada BG libera normal: al llegar al cementerio aprende el ciclo y desde ahí te avisa siempre.
 
-- **El instalador dice que el cliente no es 4.3.4.** Esa carpeta es de otra versión del juego (por ejemplo WoW Forever). Indica la de WoW Colombia con `-WowPath`.
+- **El instalador encuentra varias carpetas de WoW.** Indica cuál con `-WowPath`. Él elige los addons según la versión: `AddOns` para 4.3.4 y `AddOns-Forever` para WoW Forever.
+- **El instalador dice que no hay addons para esa versión.** Solo sirven en 4.3.4 y en WoW Forever (1.60).
 
 ## Desinstalar
 

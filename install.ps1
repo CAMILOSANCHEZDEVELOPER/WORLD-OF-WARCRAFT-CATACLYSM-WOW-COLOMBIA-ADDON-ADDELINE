@@ -1,4 +1,5 @@
-# Addeline PvP - instalador para WoW Colombia (cliente 4.3.4)
+# Addeline - instalador para WoW Colombia (4.3.4) y WoW Forever (1.60)
+# Elige los addons segun la version del juego: AddOns o AddOns-Forever.
 # Uso:
 #   powershell -ExecutionPolicy Bypass -File .\install.ps1 -WowPath "C:\Ruta\a\WOW COLOMBIA"
 # Si no se indica -WowPath, intenta encontrar la carpeta del juego (la que tiene Wow.exe).
@@ -12,7 +13,6 @@ param(
 
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent $MyInvocation.MyCommand.Path
-$src = Join-Path $repo "AddOns"
 
 function Test-WowFolder([string]$p) {
     return ($p -and (Test-Path (Join-Path $p "Wow.exe")))
@@ -22,6 +22,13 @@ function Test-WowFolder([string]$p) {
 function Get-WowVersion([string]$p) {
     $v = (Get-Item (Join-Path $p "Wow.exe")).VersionInfo.FileVersion
     return (("$v" -split "[,. ]+") | Select-Object -First 3) -join "."
+}
+
+# carpeta de addons que corresponde a esa version ($null = no compatible)
+function Get-AddonSource([string]$ver) {
+    if ($ver -eq "4.3.4") { return "AddOns" }
+    if ($ver -like "1.60.*") { return "AddOns-Forever" }
+    return $null
 }
 
 if (-not $WowPath) {
@@ -39,14 +46,11 @@ if (-not $WowPath) {
                 ForEach-Object { $_.DirectoryName }
         } catch { }
     }
-    # solo clientes 4.3.4: en otros (WoW Forever, etc.) estos addons no funcionan
-    $found = @($found | Select-Object -Unique | Where-Object { (Get-WowVersion $_) -eq "4.3.4" })
+    $found = @($found | Select-Object -Unique | Where-Object { Get-AddonSource (Get-WowVersion $_) })
     if ($found.Count -eq 0) {
-        Write-Host "No encontre un WoW 4.3.4. Ejecuta de nuevo con -WowPath ""C:\Ruta\a\WOW COLOMBIA""" -ForegroundColor Yellow
+        Write-Host "No encontre un WoW compatible (4.3.4 o Forever). Ejecuta de nuevo con -WowPath ""C:\Ruta\a\WOW COLOMBIA""" -ForegroundColor Yellow
         exit 1
     }
-    $pref = $found | Where-Object { $_ -match "COLOMBIA" }
-    if ($pref) { $found = @($pref) }
     if ($found.Count -gt 1) {
         Write-Host "Encontre varias carpetas de WoW:" -ForegroundColor Yellow
         $found | ForEach-Object { Write-Host "  $_" }
@@ -62,11 +66,13 @@ if (-not (Test-WowFolder $WowPath)) {
 }
 
 $ver = Get-WowVersion $WowPath
-if ($ver -ne "4.3.4") {
-    Write-Host "Ese cliente es $ver y estos addons son para 4.3.4: no se instalo nada." -ForegroundColor Red
-    Write-Host "Si es WoW Forever, lee WOW-FOREVER.md."
+$source = Get-AddonSource $ver
+if (-not $source) {
+    Write-Host "Ese cliente es $ver y no hay addons para esa version: no se instalo nada." -ForegroundColor Red
     exit 1
 }
+$src = Join-Path $repo $source
+Write-Host "Cliente $ver -> se instala $source"
 
 if (Get-Process -Name "Wow" -ErrorAction SilentlyContinue) {
     Write-Host "El WoW esta abierto. Cierralo y vuelve a ejecutar el instalador." -ForegroundColor Yellow
@@ -97,7 +103,7 @@ foreach ($f in $folders) {
     $toc = Join-Path (Join-Path $dest $f.Name) ($f.Name + ".toc")
     if (-not (Test-Path $toc)) { Write-Host "Falta $toc" -ForegroundColor Red; $ok = $false }
 }
-if (-not (Test-Path (Join-Path $dest "Addeline\media\healer.tga"))) { Write-Host "Faltan los iconos del nucleo" -ForegroundColor Red; $ok = $false }
+if ($source -eq "AddOns" -and -not (Test-Path (Join-Path $dest "Addeline\media\healer.tga"))) { Write-Host "Faltan los iconos del nucleo" -ForegroundColor Red; $ok = $false }
 
 if ($ok) {
     Write-Host ""
