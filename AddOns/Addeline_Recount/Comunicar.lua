@@ -522,6 +522,7 @@ local function Build()
     credit:SetText("|cff999999by Addeline|r")
 
     FillForm(DB.draft or { chans = {} })
+    f:Hide()   -- nace visible; Toggle es quien la muestra
 end
 
 function C.RefreshList()

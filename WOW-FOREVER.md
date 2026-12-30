@@ -1,32 +1,27 @@
-# ¿Funcionan estos addons en WoW Forever?
+# Addeline en WoW Forever
 
-**Tres sí tienen versión propia**, en la carpeta `AddOns-Forever/`: **Núcleo**, **Hora en el chat** y **Copiar del chat**.
+Los diez módulos tienen versión para *World of Warcraft: Forever* (**1.60.1**, Interface **16001**) en la carpeta `AddOns-Forever/`. No copies `AddOns/` ahí: esa carpeta es la de WoW Colombia (4.3.4) y no funciona en Forever.
 
-Los demás todavía no. Están hechos para el cliente **4.3.4 (Interface 40300)** de WoW Colombia. *World of Warcraft: Forever* es otro cliente (**1.60.1**, Interface **16001**) con el motor moderno. Copiarlos allí, o marcar "Cargar accesorios desactualizados", **no basta**: hay que adaptar el código.
+> Estado: se probaron con Lua en un juego simulado, usando como referencia el código de interfaz y la documentación de API de Forever 1.60.1. **Falta confirmarlos jugando.**
 
-> Estado: los tres módulos adaptados se probaron con el chat simulado fuera del juego, usando como referencia el código de interfaz de Forever 1.60.1; falta confirmarlos jugando. La tabla es una estimación hecha leyendo el código y documentación pública (diciembre de 2026). No es documentación oficial de Blizzard: compruébalo en el juego.
+## Qué cambia frente a la versión de 4.3.4
 
-## Diferencias con la versión de 4.3.4
+Forever no entrega el registro de combate a los addons y protege algunos datos ("valores secretos"): el addon puede pintarlos en pantalla, pero no leerlos, sumarlos ni mandarlos al chat.
 
-- Los mensajes que el juego protege (en combate o instancias) salen sin hora y no se pueden copiar: los addons no pueden leerlos.
-- Copiar muestra los mensajes que el juego conserva en esa ventana (unos 128).
-- Si activas la hora propia del juego, Hora no la repite.
+| Módulo | En Forever |
+|---|---|
+| Núcleo | Igual. |
+| Hora, Copiar | Los mensajes protegidos salen sin hora y no se pueden copiar. Copiar muestra los mensajes que guarda la ventana (unos 128). |
+| Tiempos | Igual, también en combate: el texto y el color los calcula el juego. En PvP puede no mostrar los casteos del rival. |
+| Revive | Aprende el ciclo con el sanador de espíritus, tu resurrección y la de tus compañeros. |
+| Recount: medidor | Los datos salen del medidor del juego. En combate se ven total y DPS; porcentajes, hechizos, compartir y reiniciar, al salir de combate. Reiniciar también borra el medidor del juego. No hay sobrecuración. |
+| Recount: mensajes | Hermandad, Grupo, Banda y Campo de batalla salen solos. La Fonda, General, Comercio, y Gritar y Decir fuera de instancias, **piden un clic por mensaje**: a la hora programada aparece la pastilla "Enviar". Con el chat bloqueado (BG activa) los envíos esperan. |
+| Info de BG | Si te anotas a un mapa concreto, 100 %. En aleatoria, la lista Quién solo se consulta con un clic en la ventana. |
+| Marca Sanadores | Aliados por su rol. La especialización enemiga viene protegida en la partida: el panel lista a los enemigos cuya clase puede curar, con su especialización y sanación, pero no puede marcarlos solo sobre la placa. |
+| ¿Quién me mató? | Usa el resumen de muerte del juego. Si viene protegido, sale en pantalla pero no en el chat. |
+| Registro de muertes | Tu grupo: asesino, hechizo y daño. Enemigos cercanos: quién cayó y si lo mató tu grupo, sin el hechizo. Las lejanas dependen de que el juego deje leer el marcador, y durante la partida suele estar protegido. |
 
-## Qué se podría adaptar
-
-| Módulo | Dificultad | Por qué |
-|---|---|---|
-| Núcleo, Hora, Copiar | ✅ Hecho | En `AddOns-Forever/`. |
-| Tiempos | Media | Las recargas y los casteos ajenos pueden venir como "valores secretos" en combate. |
-| Recount: mensajes programados | Media | El envío automático a canales puede estar restringido; hay que probarlo. |
-| Revive | Media / alta | `GetAreaSpiritHealerTime` existe, pero también usa el registro de combate. |
-| Info de BG | Alta | Los `SendWho` / `GetWhoInfo` globales ya no existen. |
-| Marca Sanadores | Alta | El marcador de la BG existe, pero también usa el registro de combate. |
-| ¿Quién me mató? | Probablemente no viable | Depende del registro de combate, que los addons ya no pueden leer. |
-| Registro de muertes | Probablemente no viable tal cual | Lo mismo. Como mucho, una versión solo con el marcador de la BG. |
-| Recount: medidor | Probablemente no viable tal cual | Lo mismo: necesitaría otra fuente de datos. |
-
-## Guía para la IA que haga la adaptación
+## Guía para la IA que siga con la adaptación
 
 1. **No cambies los archivos de `AddOns/`**: son la versión que funciona en 4.3.4. Trabaja en una carpeta aparte, `AddOns-Forever/`.
 2. Confirma la versión en el juego: `/dump select(4, GetBuildInfo())`. Úsala en `## Interface:`.
@@ -45,7 +40,10 @@ Los demás todavía no. Están hechos para el cliente **4.3.4 (Interface 40300)*
 | `InterfaceOptions_AddCategory` | API `Settings` |
 | `SendWho`, `GetWhoInfo` | `C_FriendList` |
 | Canal `"BATTLEGROUND"` | `"INSTANCE_CHAT"` |
-| `COMBAT_LOG_EVENT_UNFILTERED` | Sin reemplazo directo para addons |
+| `COMBAT_LOG_EVENT_UNFILTERED` | `C_DamageMeter`, `C_DeathRecap`, y los eventos `UNIT_DIED` y `PARTY_KILL` |
+| `GetActionCooldown` | `C_ActionBar.GetActionCooldownDuration` (objeto de duración: se puede mostrar aunque sea secreto) |
+| `GetBattlefieldScore` | `C_PvP.GetScoreInfo` (nombre, clase y facción legibles; números y especialización, secretos en la partida) |
+| `SendChatMessage` | `C_ChatInfo.SendChatMessage`; canales numerados, `SAY` y `YELL` necesitan un clic (`Addeline.NeedsClick`) |
 
 5. Para cambiar mensajes del chat usa `Addeline.AddChatTransform` (en el núcleo). No reemplaces `AddMessage`: contamina el código del juego. Comprueba con `Addeline.CanRead` antes de leer cualquier valor que pueda ser secreto.
 6. Prueba cada módulo en el juego antes de seguir. No digas que un módulo funciona sin haberlo probado.

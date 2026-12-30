@@ -2,7 +2,8 @@
 
 ## Diciembre de 2026
 
-- **WoW Forever:** primera versión de Núcleo, Hora en el chat y Copiar del chat, en `AddOns-Forever/`.
+- **WoW Forever:** los diez módulos en `AddOns-Forever/`. Diferencias y límites en `WOW-FOREVER.md`.
+- **Recount 2.4:** la ventana de mensajes programados abre al primer intento (antes había que pedirla dos veces).
 - **Copiar del chat 1.0 (nuevo):** links del chat en azul para copiarlos con un clic, y botón para copiar cualquier mensaje.
 - **Hora en el chat 1.0 (nuevo):** la hora al lado del nombre en todas las ventanas del chat.
 - **Recount 2.3:** recuperar los últimos 5 borrados. Mensajes programados a uno o varios canales, en minutos o segundos, con cuenta regresiva en la barra del medidor.

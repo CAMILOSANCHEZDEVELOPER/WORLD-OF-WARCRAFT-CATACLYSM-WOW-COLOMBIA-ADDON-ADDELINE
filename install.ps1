@@ -103,7 +103,7 @@ foreach ($f in $folders) {
     $toc = Join-Path (Join-Path $dest $f.Name) ($f.Name + ".toc")
     if (-not (Test-Path $toc)) { Write-Host "Falta $toc" -ForegroundColor Red; $ok = $false }
 }
-if ($source -eq "AddOns" -and -not (Test-Path (Join-Path $dest "Addeline\media\healer.tga"))) { Write-Host "Faltan los iconos del nucleo" -ForegroundColor Red; $ok = $false }
+if (-not (Test-Path (Join-Path $dest "Addeline\media\healer.tga"))) { Write-Host "Faltan los iconos del nucleo" -ForegroundColor Red; $ok = $false }
 
 if ($ok) {
     Write-Host ""

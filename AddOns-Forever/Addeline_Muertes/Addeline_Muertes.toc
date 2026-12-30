@@ -1,0 +1,9 @@
+## Interface: 16001
+## Title: |cffcc66ff<Addeline>|r Registro de muertes
+## Notes: Panel en pantalla con cada muerte de la BG (cerca o en todo el mapa): quien mato a quien y con que (/muertes). Creado por Addeline - Shaman Draenei Alianza - WhatsApp +57 320 941 5494
+## Author: Camilo Andres Serrano Sanchez (Addeline) - WhatsApp +57 320 941 5494
+## Version: 2.2-forever
+## Dependencies: Addeline
+## SavedVariables: AddelineKillDB
+
+Muertes.lua

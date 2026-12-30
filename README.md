@@ -4,7 +4,7 @@ Paquete de addons PvP en **español** para el cliente **4.3.4 (Interface 40300)*
 
 > Creado por **Addeline** — Shaman Draenei, Alianza · WhatsApp **+57 320 941 5494**
 
-> **WoW Forever (1.60.1):** hay versión de **Núcleo**, **Hora en el chat** y **Copiar del chat** en la carpeta `AddOns-Forever/`. El resto todavía solo funciona en 4.3.4. Detalles: [WOW-FOREVER.md](WOW-FOREVER.md).
+> **WoW Forever (1.60.1):** los diez módulos tienen versión propia en `AddOns-Forever/`, con algunas diferencias porque ese juego limita lo que los addons pueden leer. Falta confirmarlos jugando. Detalles: [WOW-FOREVER.md](WOW-FOREVER.md).
 
 ---
 

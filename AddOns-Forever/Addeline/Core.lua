@@ -13,7 +13,7 @@ Addeline = Addeline or {}
 local A = Addeline
 A.modules = A.modules or {}
 A.byAddon = A.byAddon or {}
-A.version = "2.2 (Forever)"
+A.version = "2.3 (Forever)"
 
 local function Print(msg)
     DEFAULT_CHAT_FRAME:AddMessage("|cffcc66ffAddeline|r: " .. tostring(msg))
@@ -101,6 +101,35 @@ end
 -- puede leer ni comparar, asi que se deja como llego
 function A.CanRead(value)
     return canaccessvalue == nil or canaccessvalue(value)
+end
+
+-- el juego no deja que los addons escriban en el chat durante una BG activa
+function A.ChatLocked()
+    return C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown() or false
+end
+
+-- canales numerados (La Fonda, General...) siempre piden un clic del jugador;
+-- Decir y Gritar tambien, salvo dentro de una instancia
+function A.NeedsClick(chatType)
+    return chatType == "CHANNEL" or ((chatType == "SAY" or chatType == "YELL") and not IsInInstance())
+end
+
+function A.Send(msg, chatType, target)
+    C_ChatInfo.SendChatMessage(msg, chatType, nil, target)
+end
+
+-- menu contextual: { text, isTitle, disabled, checked, func }
+function A.Menu(owner, list)
+    MenuUtil.CreateContextMenu(owner, function(_, root)
+        for _, e in ipairs(list) do
+            if e.isTitle then root:CreateTitle(e.text)
+            elseif e.checked ~= nil then root:CreateRadio(e.text, function() return e.checked end, e.func)
+            else
+                local b = root:CreateButton(e.text, e.func or function() end)
+                if e.disabled then b:SetEnabled(false) end
+            end
+        end
+    end)
 end
 
 local function OnMessage(frame, msg)

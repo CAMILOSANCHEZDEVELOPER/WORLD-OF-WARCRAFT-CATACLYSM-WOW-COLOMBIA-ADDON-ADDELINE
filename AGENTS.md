@@ -5,7 +5,7 @@ Este repositorio contiene addons para **World of Warcraft 4.3.4 (Cataclysm, Inte
 ## Antes de empezar: ¿qué juego es?
 
 - **WoW Colombia u otro cliente 4.3.4:** sigue los pasos de abajo.
-- **WoW Forever** (carpeta `World of Warcraft\_forever_`, cliente 1.60.1): instala **solo** lo que hay en `AddOns-Forever/` (`Addeline`, `Addeline_Hora`, `Addeline_Copiar`) en `_forever_\Interface\AddOns\`. **Nunca copies `AddOns/` ahí**: no funciona. `install.ps1 -WowPath "<...>\World of Warcraft\_forever_"` elige la carpeta correcta solo. Sus `.toc` empiezan con `## Interface: 16001`. Dile al usuario que los demás módulos no están adaptados; para adaptarlos, sigue [WOW-FOREVER.md](WOW-FOREVER.md).
+- **WoW Forever** (carpeta `World of Warcraft\_forever_`, cliente 1.60.1): instala **solo** lo que hay en `AddOns-Forever/` (los diez módulos) en `_forever_\Interface\AddOns\`. **Nunca copies `AddOns/` ahí**: no funciona. `install.ps1 -WowPath "<...>\World of Warcraft\_forever_"` elige la carpeta correcta solo. Sus `.toc` empiezan con `## Interface: 16001`. Dile al usuario qué cambia en Forever y que falta confirmarlos jugando: [WOW-FOREVER.md](WOW-FOREVER.md).
 
 La versión se ve en las propiedades de `Wow.exe` (`(Get-Item Wow.exe).VersionInfo.FileVersion`): 4.3.4 → `AddOns/`; 1.60.x → `AddOns-Forever/`.
 
